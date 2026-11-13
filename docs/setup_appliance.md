@@ -144,16 +144,16 @@ curl -sI http://localhost:80/
  ```
  
  This creates:
- - **Tenant `demoA`**: firewall, network, aws sample events
- - **Tenant `demoB`**: additional AWS events
+ - **Tenant `demoa`**: firewall, network, aws sample events
+ - **Tenant `demob`**: additional AWS events
  
  Demo users (after seeding):
  
  | Email | Password | Role | Tenant |
  |-------|----------|------|--------|
  | admin@demo.local | (seed prints on startup) | ADMIN | (all) |
- | viewerA@demo.local | (see seed output) | VIEWER | demoA |
- | viewerB@demo.local | (see seed output) | VIEWER | demoB |
+ | viewerA@demo.local | (see seed output) | VIEWER | demoa |
+ | viewerB@demo.local | (see seed output) | VIEWER | demob |
  
 ## Access URLs
 
@@ -181,7 +181,7 @@ After startup:
  
  # Ingestion
  INGEST_API_KEY=<32-char API key>
- INGEST_DEFAULT_TENANT=demoA
+ INGEST_DEFAULT_TENANT=demoa
  
  # Self-hosted edge binding (127.0.0.1 for laptop, 0.0.0.0 for LAN/VM)
  CADDY_BIND_IP=127.0.0.1
@@ -200,7 +200,7 @@ After startup:
  # Set to a private/LAN address; never publish 514 on a public interface.
  SYSLOG_BIND_IP=0.0.0.0
  SYSLOG_HOST_PORT=514
- SYSLOG_TENANT=demoA
+ SYSLOG_TENANT=demoa
  SYSLOG_SOURCE=firewall
  SYSLOG_UDP_PORT=5514
  SYSLOG_TCP_PORT=5514
@@ -210,7 +210,17 @@ After startup:
  SYSLOG_DB_RETRY_BACKOFF_SECS=0.25
  SYSLOG_MAX_INFLIGHT=1000
  INGEST_HEALTH_PORT=8090
- 
+
+# Notification configuration (Resend email + Discord webhook).
+# These are DEMO credentials for evaluation purposes only. Before production
+# use, replace them with your own Resend API key and Discord webhook URL.
+# Never commit these values to version control.
+RESEND_API_KEY=
+ALERT_EMAIL_FROM=
+
+# Notification recovery worker interval (seconds).
+NOTIFICATION_RECOVERY_INTERVAL_SECONDS=300
+
 # Retention
 RETENTION_DAYS=7
 
@@ -229,7 +239,7 @@ LOGIN_LOCKOUT_MINUTES=15
    -H "Content-Type: application/json" \
    -H "X-API-Key: $INGEST_API_KEY" \
    -d '{
-     "tenant": "demoA",
+     "tenant": "demoa",
      "source": "api",
      "event_type": "app_login_failed",
      "user": "alice",

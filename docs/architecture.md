@@ -182,7 +182,7 @@ graph TB
   or JWT claim. Body `tenant` must match the credential's tenant (403 if mismatch, unless
   admin). API keys are created per tenant by admins and shown once.
 - **Syslog**: No tenant field in syslog. Tenant resolved via `SYSLOG_TENANT` env var
-  (default `demoA`) and `SYSLOG_SOURCE` env var (default `firewall`). This is a
+  (default `demoa`) and `SYSLOG_SOURCE` env var (default `firewall`). This is a
   single-tenant mapping for the whole native listener: every device reaching one
   ingest container lands in the same tenant. Run separate containers with
   different `SYSLOG_TENANT` values for multiple native-Syslog tenants.
@@ -276,8 +276,8 @@ See `docs/schema.md` for the full field table and per-source mappings.
   cooldown are updated (count/last_seen) without re-notification. `count` is the
   aggregate count for the window; `eventIds` is collected with the identical
   predicate, so the two cannot diverge.
-- Tenant `*` rules are evaluated per tenant so demoB events never count toward
-  demoA.
+- Tenant `*` rules are evaluated per tenant so demob events never count toward
+  demoa.
 
 ## Security
 

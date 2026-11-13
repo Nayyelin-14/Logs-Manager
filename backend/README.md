@@ -126,8 +126,7 @@ See `.env.example` for all required settings. Key variables:
 - `RETENTION_SCHEDULE` - Legacy cron expression, retained for compatibility
 - `EMAIL_PROVIDER` - `resend` (recommended for SaaS) or `smtp`
 - `EMAIL_ENABLED` - Master switch for alert email delivery
-- `RESEND_API_KEY` / `ALERT_EMAIL_FROM` / `ALERT_EMAIL_TO` - Resend credentials
-- `ALERT_WEBHOOK_URL` - Optional global webhook used when seeding rules
+- `RESEND_API_KEY` / `ALERT_EMAIL_FROM` - Resend credentials
 - `SMTP_ENABLED` - `true`/`false` (SMTP is skipped automatically on Render)
 - `CORS_ORIGINS` - Allowed origins for CORS
 
