@@ -228,6 +228,10 @@ export const AlertsInfiniteQuery = (filters: { tenant?: string; status?: string;
   },
   initialPageParam: null as string | null,
   getNextPageParam: (page: PaginatedAlertsResponse) => page.newCursor ?? undefined,
+  // Triage is a live queue: poll so new detections appear without a manual
+  // refresh. The page shows the last successful update time next to this.
+  refetchInterval: 10000,
+  refetchOnWindowFocus: true,
 });
 
 export const invalidateUserQueries = async () => {

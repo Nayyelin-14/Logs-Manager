@@ -28,6 +28,7 @@ export default function AlertsPage() {
   const filters = useMemo(() => ({ tenant, search: search.trim() || undefined, status: status || undefined, severity: severity || undefined }), [tenant, search, status, severity]);
   const query = useInfiniteQuery(AlertsInfiniteQuery(filters));
   const alerts = query.data?.pages.flatMap((page) => page.alerts) ?? [];
+  const lastUpdated = query.dataUpdatedAt ? new Date(query.dataUpdatedAt) : null;
   const selected = alerts.find((alert) => alert.id === selectedId) ?? alerts.find((alert) => !isResolved(alert.status)) ?? alerts[0];
   const openCount = alerts.filter((alert) => !isResolved(alert.status)).length;
   const criticalCount = alerts.filter((alert) => !isResolved(alert.status) && alert.severity.toLowerCase() === "critical").length;
@@ -55,7 +56,14 @@ export default function AlertsPage() {
           <Metric icon={<AlertTriangle className="size-3.5" />} label="Critical" value={criticalCount} tone="text-critical" />
           <Metric icon={<Activity className="size-3.5" />} label="High" value={highCount} tone="text-brand-hover" />
           <Metric icon={<CheckCircle2 className="size-3.5" />} label="Resolved in results" value={resolvedCount} tone="text-emerald-400" />
-          <div className="ml-auto hidden items-center gap-2 font-mono text-xs text-ink-muted lg:flex"><span className="size-1.5 rounded-full bg-emerald-400" />Persisted alert records</div>
+          <div className="ml-auto flex items-center gap-2 font-mono text-xs text-ink-muted" title="This queue refreshes automatically every 10 seconds.">
+            <span className={`size-1.5 rounded-full ${query.isFetching ? "animate-pulse bg-brand" : "bg-emerald-400"}`} />
+            <span>{query.isFetching ? "Refreshing…" : "Auto-refresh"}</span>
+            <span className="text-border">·</span>
+            <span data-testid="alerts-last-updated">
+              Updated {lastUpdated ? lastUpdated.toLocaleTimeString([], { hour12: false }) : "—"}
+            </span>
+          </div>
         </div>
       </section>
 
