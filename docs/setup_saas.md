@@ -567,7 +567,88 @@ alembic upgrade head
 
 Then redeploy the Render service.
 
-## 11. Teardown
+## 11. First tenant creation and one-time API key
+
+After the first deploy, the database is empty. Create a tenant from the
+Administration page (admin login required):
+
+1. Log in as `admin@demo.local` using `SEED_ADMIN_PASSWORD`.
+2. Navigate to **Administration → Tenants**.
+3. Click **Create Tenant**, enter a name (lowercase letters, digits, underscore,
+   hyphen; 2-50 chars).
+4. The API key is shown once, immediately after creation. Store it securely.
+   It cannot be retrieved again.
+
+The API key is also displayed in the tenant creation response:
+
+```bash
+curl -sS -X POST https://<project>.vercel.app/api/tenants \
+  -H 'Authorization: Bearer $ACCESS_TOKEN' \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"mytenant","is_active":true}'
+```
+
+Response:
+
+```json
+{"id":"...","name":"mytenant","api_key":"one-time-key-...","is_active":true,"created_at":"..."}
+```
+
+## 12. Environment variable examples
+
+For quick local testing, copy the example files:
+
+```bash
+# Render (Docker runtime environment)
+cp .env.render.example backend/.env
+# Edit with your Render values
+
+# Vercel (frontend)
+cp .env.vercel.example frontend/.env.local
+# Edit with Vercel settings
+```
+
+**Never commit `backend/.env`** - it contains secrets. The file is gitignored.
+
+## 13. Cookie and CORS configuration for Render + Vercel
+
+When using Vercel as a frontend proxy:
+
+- **Cookies:** Set `COOKIE_SECURE=true` and `COOKIE_SAME_SITE=lax`.
+  This ensures cookies work correctly when the browser sees a same-origin
+  `/api/*` request through the Vercel rewrite.
+
+- **CORS:** Keep `CORS_ORIGINS=[]` (empty). The Vercel rewrite makes API calls
+  appear same-origin to the browser. Only set this if calling the Render URL
+  directly from a different origin.
+
+- **PUBLIC_APP_URL:** Must match your Vercel URL. Alert emails and webhook
+  payloads use this for absolute links (e.g. `https://<tenant>.vercel.app/alerts/123`).
+
+If you need cross-origin access (calling Render directly):
+
+```bash
+COOKIE_SECURE=true
+COOKIE_SAME_SITE=none  # Requires HTTPS
+CORS_ORIGINS='["https://<your-custom-domain>"]'
+```
+
+## 14. Migrations on first boot
+
+The backend runs `alembic upgrade head` on startup if the `alembic_version`
+table is missing. This works for fresh Neon databases.
+
+If migrations fail (e.g., network issue during first deploy), run them manually:
+
+```bash
+cd backend
+. .venv/bin/activate
+DATABASE_URL='postgresql+asyncpg://...' alembic upgrade head
+```
+
+Then restart the Render service.
+
+## 15. Teardown
 
 1. Render: suspend or delete the web service.
 2. Vercel: delete the project.
