@@ -95,6 +95,75 @@ def build_webhook_payload(
     }
 
 
+def build_discord_payload(
+    *,
+    alert_id: str,
+    rule: dict[str, Any],
+    tenant: str,
+    severity: str,
+    group_value: str,
+    count: int,
+    window_minutes: int,
+    first_seen: str,
+    last_seen: str,
+    link: str,
+) -> dict[str, Any]:
+    """Build a Discord Incoming Webhook payload.
+
+    Produces a Discord-compatible JSON message with a single embed containing
+    the alert details. Field values are truncated to stay within Discord's
+    embed limits (4096 characters per description, 1024 per field value, 256
+    per field name, 25 embed fields maximum).
+    """
+    severity_color = {
+        "low": 5793266,      # green
+        "medium": 16776960,  # yellow
+        "high": 16744192,    # orange
+        "critical": 15548997,  # red
+    }.get(severity.lower(), 8421504)  # grey
+
+    rule_name = str(rule.get("name", "Unknown Rule"))
+    rule_filter = rule.get("filter", {}) or {}
+
+    # Build fields from actual alert data, truncating to Discord limits.
+    fields = [
+        {"name": "Alert ID", "value": str(alert_id)[:1024], "inline": True},
+        {"name": "Severity", "value": str(severity).upper()[:1024], "inline": True},
+        {"name": "Tenant", "value": str(tenant)[:1024], "inline": True},
+        {"name": "Rule", "value": rule_name[:1024], "inline": True},
+        {"name": "Group", "value": str(group_value)[:1024], "inline": True},
+        {"name": "Event Count", "value": str(count)[:1024], "inline": True},
+        {"name": "Window", "value": f"{window_minutes} minutes"[:1024], "inline": True},
+        {"name": "First Seen", "value": str(first_seen)[:1024], "inline": True},
+        {"name": "Last Seen", "value": str(last_seen)[:1024], "inline": True},
+    ]
+
+    # Add rule filter details if present.
+    for key, value in rule_filter.items():
+        if len(fields) >= 25:
+            break
+        fields.append(
+            {"name": str(key)[:256], "value": str(value)[:1024], "inline": False}
+        )
+
+    description = str(rule.get("description", ""))[:4096]
+
+    return {
+        "username": "Mini SIEM Alerts",
+        "allowed_mentions": {"parse": []},  # Never @everyone or @here
+        "embeds": [
+            {
+                "title": f"Security Alert: {rule_name[:256]}",
+                "description": description,
+                "color": severity_color,
+                "timestamp": str(first_seen or last_seen),
+                "fields": fields,
+                "url": link,
+            }
+        ],
+    }
+
+
 async def send_webhook(
     *,
     webhook_url: str,
@@ -136,6 +205,7 @@ async def send_webhook(
             "attempt": attempt,
             "timestamp": _now_iso(),
         }
+        delay: float | None = None
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
                 # follow_redirects=False prevents redirect-based SSRF where
@@ -171,6 +241,43 @@ async def send_webhook(
             if resp.is_success:
                 logger.info("webhook delivered: attempt=%d http=%d", attempt, http_code)
                 return attempts
+            # Permanent client errors (4xx, except 429 rate-limit) are not
+            # retryable: the destination or request is misconfigured.
+            if 400 <= http_code < 500 and http_code != 429:
+                last_error = resp.text[:200]
+                logger.error(
+                    "webhook permanent failure: attempt=%d http=%d error=%s",
+                    attempt,
+                    http_code,
+                    last_error,
+                )
+                return attempts
+            # Discord rate limit (429): honor Retry-After when present,
+            # capped at a sensible maximum so a single alert cannot block
+            # delivery indefinitely.
+            if http_code == 429:
+                retry_after = resp.headers.get("retry-after")
+                if retry_after:
+                    try:
+                        delay = min(float(retry_after), 60.0)
+                    except ValueError:
+                        delay = (
+                            delays[attempt - 1]
+                            if attempt - 1 < len(delays)
+                            else (2.0 ** attempt)
+                        )
+                else:
+                    delay = (
+                        delays[attempt - 1]
+                        if attempt - 1 < len(delays)
+                        else (2.0 ** attempt)
+                    )
+            else:
+                delay = (
+                    delays[attempt - 1]
+                    if attempt - 1 < len(delays)
+                    else (2.0 ** attempt)
+                )
             last_error = resp.text[:200]
         except httpx.TimeoutException as exc:
             record["status"] = "failed"
@@ -189,48 +296,14 @@ async def send_webhook(
 
 
         if attempt < retries:
-            delay = delays[attempt - 1] if attempt - 1 < len(delays) else (2.0 ** attempt)
+            sleep_delay = delay if delay is not None else (
+                delays[attempt - 1] if attempt - 1 < len(delays) else (2.0 ** attempt)
+            )
             import asyncio as _asyncio
-            await _asyncio.sleep(delay)
+            await _asyncio.sleep(sleep_delay)
 
     logger.error("webhook failed after %d retries: last_error=%s", retries, last_error)
     return attempts
-
-
-async def send_email(
-    *,
-    recipient: str,
-    subject: str,
-    body: str,
-    smtp_host: str,
-    smtp_port: int,
-    smtp_username: Optional[str],
-    smtp_password: Optional[str],
-    use_tls: bool = True,
-) -> dict[str, Any]:
-    try:
-        import aiosmtplib
-        from email.message import EmailMessage
-
-        msg = EmailMessage()
-        msg["From"] = smtp_username or "alerts@logmanager.local"
-        msg["To"] = recipient
-        msg["Subject"] = subject
-        msg.set_content(body)
-
-        await aiosmtplib.send(
-            msg,
-            hostname=smtp_host,
-            port=smtp_port,
-            username=smtp_username,
-            password=smtp_password,
-            use_tls=use_tls,
-            timeout=10.0,
-        )
-        return {"status": "sent", "error": None}
-    except Exception as exc:
-        logger.exception("email send failed to %s", recipient)
-        return {"status": "failed", "error": f"{type(exc).__name__}: {exc}"}
 
 
 def append_notification(
@@ -238,22 +311,36 @@ def append_notification(
     channel: str,
     attempts: list[dict[str, Any]],
     target: str,
-) -> list[dict[str, Any]]:
-    notifications = list(existing or [])
+) -> dict[str, Any]:
+    """Append a new notification entry to the list and return the entry.
+    
+    This function creates a new notification dict, appends it to the existing
+    list in place, and returns the newly created entry (not the list) for 
+    further updates. The 'attempts' field is initialized as an empty list to
+    be populated by _finalize_entry with the actual attempt records.
+    """
     last = attempts[-1] if attempts else {}
     final_status = last.get("status") or "failed"
-    notifications.append({
+    # Never store a full recipient address in the alert record: the alerts API
+    # is readable by every account in the tenant.
+    from app.services.alerting.alerter import _mask_target
+
+    new_entry = {
         "id": uuid.uuid4().hex[:16],
         "channel": channel,
-        "target": target,
+        "target": _mask_target(target),
         "created_at": _now_iso(),
         "status": final_status,
         "error": last.get("error"),
-        "attempts": attempts,
+        "attempts": 0,  # Will be updated by _finalize_entry
         "sent_at": last.get("timestamp") if final_status == "sent" else None,
         "final_status": final_status,
-    })
-    return notifications
+    }
+    
+    if existing is not None:
+        existing.append(new_entry)
+    
+    return new_entry
 
 
 RESEND_API_URL = "https://api.resend.com/emails"
@@ -418,9 +505,10 @@ async def send_email_notification(
 ) -> dict[str, Any]:
     """Dispatch an alert email through the configured provider.
 
-    Routes to Resend when ``EMAIL_PROVIDER=resend`` and settings are present,
-    otherwise falls back to SMTP. Returns a provider-neutral result dict with an
-    ``attempts`` list. Email is disabled when no provider is configured.
+    Routes to Resend when ``EMAIL_PROVIDER=resend`` and settings are present.
+    Returns ``not_configured`` when the Resend API key is missing, and
+    ``skipped`` when email delivery is disabled. Returns a provider-neutral
+    result dict with an ``attempts`` list.
     """
     settings = get_settings()
     provider = (settings.EMAIL_PROVIDER or "").strip().lower()
@@ -428,43 +516,27 @@ async def send_email_notification(
     if not settings.EMAIL_ENABLED:
         return {"status": "skipped", "error": "email_disabled", "attempts": []}
 
-    if provider == "resend":
-        result = await send_resend_email(
-            recipient=recipient,
-            subject=subject,
-            html_body=html_body,
-            text_body=text_body,
-            from_email=settings.ALERT_EMAIL_FROM,
-            api_key=settings.RESEND_API_KEY,
-        )
-        result.setdefault("attempts", [])
-        return result
+    if provider != "resend":
+        return {
+            "status": "failed",
+            "error": f"unsupported_email_provider: {provider or '(none)'}",
+            "attempts": [],
+        }
 
-    # SMTP fallback. Render blocks outbound SMTP ports, so refuse to try there.
-    if "RENDER" in os.environ:
-        logger.warning(
-            "EMAIL_PROVIDER=smtp is not usable on Render; set EMAIL_PROVIDER=resend. "
-            "Skipping SMTP delivery."
-        )
-        return {"status": "skipped", "error": "smtp_disabled_on_render", "attempts": []}
-    if not settings.SMTP_ENABLED:
-        return {"status": "skipped", "error": "smtp_disabled", "attempts": []}
+    if not settings.RESEND_API_KEY:
+        return {
+            "status": "not_configured",
+            "error": "missing_resend_api_key",
+            "attempts": [],
+        }
 
-    result = await send_email(
+    result = await send_resend_email(
         recipient=recipient,
         subject=subject,
-        body=html_body or text_body or subject,
-        smtp_host=settings.SMTP_HOST or "",
-        smtp_port=settings.SMTP_PORT,
-        smtp_username=settings.SMTP_USERNAME,
-        smtp_password=settings.SMTP_PASSWORD,
-        use_tls=settings.SMTP_USE_TLS,
+        html_body=html_body,
+        text_body=text_body,
+        from_email=settings.ALERT_EMAIL_FROM,
+        api_key=settings.RESEND_API_KEY,
     )
-    result["attempts"] = [{
-        "attempt": 1,
-        "timestamp": _now_iso(),
-        "status": result.get("status", "failed"),
-        "http_code": None,
-        "error": result.get("error"),
-    }]
+    result.setdefault("attempts", [])
     return result

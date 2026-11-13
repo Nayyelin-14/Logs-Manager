@@ -1,12 +1,15 @@
 from functools import lru_cache
+from pathlib import Path
 from typing import Optional
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=[".env", ".env.local"],
+        env_file=str(_BACKEND_DIR / ".env"),
         env_file_encoding="utf-8",
         case_sensitive=True,
         extra="ignore",
@@ -41,31 +44,25 @@ class Settings(BaseSettings):
     CSRF_COOKIE_NAME: str = "XSRF-TOKEN"
 
 
-    SMTP_ENABLED: bool = False
     OTP_EMAIL_ENABLED: bool = True
     ALERT_EMAIL_ENABLED: bool = True
-    SMTP_HOST: str = "smtp.gmail.com"
-    SMTP_PORT: int = 587
-    SMTP_USERNAME: Optional[str] = None
-    SMTP_PASSWORD: Optional[str] = None
-    SMTP_FROM_EMAIL: Optional[str] = None
-    SMTP_USE_TLS: bool = True
-    ALERT_EMAIL_RECIPIENTS: str = ""
-
-    # Email provider selection: "smtp" or "resend"
-    EMAIL_PROVIDER: str = "smtp"
-    # Master switch for outbound alert email. Disabled by default until
-    # a provider is configured.
+    # Email provider selection: only "resend" is supported. SMTP has been removed.
+    EMAIL_PROVIDER: str = "resend"
+    # Master switch for outbound alert email. Disabled until a provider is configured.
     EMAIL_ENABLED: bool = False
-    # Resend HTTPS API configuration (used when EMAIL_PROVIDER=resend)
+    # Resend HTTPS API configuration (used for all alert email delivery).
+    # Obtain the API key from the Resend dashboard; never commit it.
     RESEND_API_KEY: Optional[str] = None
     ALERT_EMAIL_FROM: Optional[str] = None
-    ALERT_EMAIL_TO: Optional[str] = None
     ALERT_WEBHOOK_URL: Optional[str] = None
+    # Public base URL of the web UI. Alert emails and webhook payloads use it
+    # to build absolute links (``{PUBLIC_APP_URL}/alerts/{id}``). Discord, for
+    # example, rejects embed URLs that are not absolute.
+    PUBLIC_APP_URL: Optional[str] = "http://localhost:5173"
 
 
     INGEST_API_USERNAME: str = "log-forwarder"
-    INGEST_DEFAULT_TENANT: str = "demoA"
+    INGEST_DEFAULT_TENANT: str = "demoa"
     INGEST_BATCH_MAX_EVENTS: int = 1000
     INGEST_MAX_FILE_BYTES: int = 10_485_760
 
@@ -84,7 +81,7 @@ class Settings(BaseSettings):
 
 
     SYSLOG_ENABLED: bool = True
-    SYSLOG_TENANT: str = "demoA"
+    SYSLOG_TENANT: str = "demoa"
     SYSLOG_SOURCE: str = "firewall"
     SYSLOG_USERNAME: str = "syslog"
     SYSLOG_UDP_PORT: int = 5514
@@ -118,6 +115,9 @@ class Settings(BaseSettings):
     ALERT_SWEEP_INTERVAL: int = 30
     WORKER_EMBEDDED: bool = False
     SAAS_MODE: bool = False
+
+    # Notification recovery worker interval (seconds).
+    NOTIFICATION_RECOVERY_INTERVAL_SECONDS: int = 300
 
 
     LOGIN_RATE_LIMIT: str = "5/minute"

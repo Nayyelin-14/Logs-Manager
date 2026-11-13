@@ -62,8 +62,35 @@ export default function AlertsPage() {
       <div className="flex flex-col items-center justify-between gap-2 rounded-2xl border border-border/50 bg-card px-3 py-2.5 sm:flex-row">
         <label className="relative flex w-full min-w-0 flex-1 items-center gap-3 px-1 sm:px-2"><Search className="size-4 shrink-0 text-ink-muted" /><Input aria-label="Search alerts" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search detections, signatures, or entities..." className="h-8 border-0 bg-transparent p-0 text-sm shadow-none focus-visible:ring-0" /><kbd className="hidden shrink-0 rounded-lg border border-border/40 bg-surface-muted px-2 py-0.5 font-mono text-xs text-ink-muted md:block">⌘K</kbd></label>
         <div className="flex w-full shrink-0 items-center justify-end gap-2 sm:w-auto">
-          <label className="flex h-9 items-center gap-2 rounded-xl border border-border/50 bg-surface-muted/55 px-3 text-xs text-ink"><span className="text-ink-muted">Status</span><select aria-label="Filter by status" value={status} onChange={(event) => setStatus(event.target.value)} className="max-w-28 border-0 bg-transparent p-0 pr-4 text-xs focus:ring-0"><option value="">All</option><option value="open">Open</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select></label>
-          <label className="flex h-9 items-center gap-2 rounded-xl border border-border/50 bg-surface-muted/55 px-3 text-xs text-ink"><span className="text-ink-muted">Severity</span><select aria-label="Filter by severity" value={severity} onChange={(event) => setSeverity(event.target.value)} className="max-w-28 border-0 bg-transparent p-0 pr-4 text-xs focus:ring-0"><option value="">All</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
+          <label className="relative">
+            <select
+              aria-label="Filter by status"
+              value={status}
+              onChange={(event) => setStatus(event.target.value)}
+              className="h-9 appearance-none rounded-xl border border-border/50 bg-surface-muted/55 py-2 pl-3 pr-8 text-xs font-medium text-ink outline-none transition-colors hover:bg-surface-container"
+            >
+              <option value="">All</option>
+              <option value="open">Open</option>
+              <option value="resolved">Resolved</option>
+              <option value="closed">Closed</option>
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2.5 top-3 size-3 text-ink-muted" />
+          </label>
+          <label className="relative">
+            <select
+              aria-label="Filter by severity"
+              value={severity}
+              onChange={(event) => setSeverity(event.target.value)}
+              className="h-9 appearance-none rounded-xl border border-border/50 bg-surface-muted/55 py-2 pl-3 pr-8 text-xs font-medium text-ink outline-none transition-colors hover:bg-surface-container"
+            >
+              <option value="">All</option>
+              <option value="critical">Critical</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2.5 top-3 size-3 text-ink-muted" />
+          </label>
           {hasFilters && <Button variant="ghost" size="sm" onClick={clearFilters} title="Reset filters" className="h-9 w-9 p-0 text-ink-muted"><RefreshCw className="size-4" /><span className="sr-only">Reset filters</span></Button>}
           {!hasFilters && <Button variant="ghost" size="sm" onClick={() => query.refetch()} disabled={query.isFetching} title="Refresh alerts" className="h-9 w-9 p-0 text-ink-muted"><RefreshCw className={`size-4 ${query.isFetching ? "animate-spin" : ""}`} /><span className="sr-only">Refresh alerts</span></Button>}
         </div>
@@ -100,26 +127,49 @@ function FilterTag({ label }: { label: string }) {
 }
 
 function DeliveryBadge({ notifications }: { notifications?: AlertNotification[] }) {
-  const latest = notifications?.[notifications.length - 1];
-  if (!latest) {
+  if (!notifications?.length) {
     return <span title="No delivery channel has been attempted for this alert." className="rounded-md border border-border/40 bg-surface-muted/60 px-2 py-1 text-xs font-medium text-ink-muted">Delivery: not configured</span>;
   }
-  const status = (latest.status || latest.final_status || "unknown").toLowerCase();
-  const attempts = latest.attempts?.length ?? 0;
-  const lastError = latest.error || latest.attempts?.[latest.attempts.length - 1]?.error;
-  const channel = latest.channel === "email" ? "Email" : latest.channel === "webhook" ? "Webhook" : latest.channel;
-  const tone = status === "sent"
-    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-    : status === "skipped"
-      ? "border-amber-500/30 bg-amber-500/10 text-amber-400"
-      : "border-critical/30 bg-critical/10 text-critical";
-  const label = status === "sent" ? "delivered" : status === "skipped" ? "skipped" : "failed";
-  return <span
-    title={`${channel} ${label}${attempts ? ` after ${attempts} attempt${attempts === 1 ? "" : "s"}` : ""}${lastError ? `: ${lastError}` : ""}`}
-    className={`rounded-md border px-2 py-1 text-xs font-medium capitalize ${tone}`}
-  >
-    {channel}: {label}{attempts > 1 ? ` (${attempts})` : ""}
-  </span>;
+
+  // Show the latest result for every channel. Rendering only the last entry
+  // used to hide a successful webhook behind a failed email (alerts attempt
+  // both), which made a delivered notification look undelivered.
+  const latestByChannel = new Map<string, AlertNotification>();
+  for (const entry of notifications) {
+    if (entry?.channel) latestByChannel.set(entry.channel, entry);
+  }
+
+  return <div className="flex flex-wrap items-center gap-1.5">
+    {[...latestByChannel.values()].map((latest) => {
+      const status = (latest.status || latest.final_status || "unknown").toLowerCase();
+      const attempts = latest.attempts?.length ?? 0;
+      const lastError = latest.error || latest.attempts?.[latest.attempts.length - 1]?.error;
+      const channel = latest.channel === "email" ? "Email" : latest.channel === "webhook" ? "Webhook" : latest.channel;
+      const tone = status === "sent"
+        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+        : ["skipped", "not_configured", "pending", "retrying", "processing"].includes(status)
+          ? "border-amber-500/30 bg-amber-500/10 text-amber-400"
+          : "border-critical/30 bg-critical/10 text-critical";
+      const label = status === "sent"
+        ? "delivered"
+        : status === "skipped"
+          ? "skipped"
+          : status === "not_configured"
+            ? "not configured"
+            : status === "pending"
+              ? "pending"
+              : status === "retrying" || status === "processing"
+                ? "retrying"
+                : "failed";
+      return <span
+        key={latest.channel}
+        title={`${channel} ${label}${attempts ? ` after ${attempts} attempt${attempts === 1 ? "" : "s"}` : ""}${lastError ? `: ${lastError}` : ""}`}
+        className={`rounded-md border px-2 py-1 text-xs font-medium capitalize ${tone}`}
+      >
+        {channel}: {label}{attempts > 1 ? ` (${attempts})` : ""}
+      </span>;
+    })}
+  </div>;
 }
 
 function QueueRow({ alert, selected, onClick }: { alert: AlertRecord; selected: boolean; onClick: () => void }) {
@@ -151,8 +201,16 @@ function AlertDetail({ alert, admin, isPending, onResolve, onClose }: { alert: A
     navigate("/logs");
   };
 
+  const unconfiguredChannels = (alert.notifications ?? [])
+    .filter((entry) => (entry.status || entry.final_status || "").toLowerCase() === "not_configured")
+    .map((entry) => entry.channel)
+    .filter(Boolean);
+
   return <div className="flex flex-col gap-5 rounded-3xl border border-border/50 bg-card p-5 shadow-sm sm:p-6" aria-label="Alert detail workspace">
     <div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="mb-2 flex flex-wrap items-center gap-2"><SeverityBadge severity={alert.severity} /><span className="rounded-md bg-brand/10 px-2 py-1 font-mono text-xs font-semibold uppercase text-brand-hover">{alert.status}</span><DeliveryBadge notifications={alert.notifications} /></div><h2 className="text-base font-semibold tracking-tight text-ink">{alert.title}</h2><div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-xs text-ink-muted"><span>{alert.rule?.name || "Unlinked rule"}</span><span>·</span><span>{Number.isNaN(time.getTime()) ? "Unknown time" : time.toLocaleString()}</span></div></div><button onClick={onClose} aria-label="Clear selected alert" title="Clear selected alert" className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink"><X className="size-4" /></button></div>
+    {unconfiguredChannels.length > 0 && <p className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-300">
+      No destination is configured for {unconfiguredChannels.join(" and ")} delivery in tenant <span className="font-mono">{alert.tenant}</span>. A platform administrator can set alert recipients and an optional webhook for the tenant.
+    </p>}
     <section className="flex flex-col gap-2"><h3 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">Detection context</h3><p className="rounded-2xl border border-border/35 bg-surface-muted/50 p-3.5 text-xs leading-5 text-ink">{alert.description || alert.rule?.description || "No additional detection narrative is available."}</p></section>
     <section className="flex flex-col gap-2.5"><h3 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">Affected entities</h3><div className="grid grid-cols-2 gap-2"><Entity label="Tenant" value={alert.tenant} /><Entity label="Alert ID" value={alert.id} mono /></div></section>
     <section className="flex flex-col gap-2.5"><div className="flex items-center justify-between"><h3 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">Linked telemetry</h3><span className="inline-flex items-center gap-1 font-mono text-xs text-ink-muted"><Activity className="size-3" />{alert.eventIds.length} events</span></div>{alert.eventIds.length ? <div className="flex flex-col gap-1.5">{alert.eventIds.map((id) => <div key={id} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-border/30 bg-surface-muted/40 px-3.5 py-2.5"><span className="truncate font-mono text-xs text-ink">{id}</span><ChevronRight className="size-3 shrink-0 text-ink-muted" /></div>)}</div> : <p className="rounded-xl bg-surface-muted/40 px-3 py-2.5 text-xs text-ink-muted">No linked event IDs were recorded.</p>}</section>

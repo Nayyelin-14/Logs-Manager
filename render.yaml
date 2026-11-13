@@ -46,11 +46,9 @@ services:
         value: "true"
       - key: ALERT_EMAIL_FROM
         sync: false
-      - key: ALERT_EMAIL_TO
+      - key: ALERT_WEBHOOK_URL
         sync: false
       - key: RESEND_API_KEY
-        sync: false
-      - key: ALERT_WEBHOOK_URL
         sync: false
       - key: RETENTION_DAYS
         value: "7"
