@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Ban,
-  ChevronDown,
   CircleCheck,
   Download,
   Plus,
@@ -26,6 +25,7 @@ import {
 } from "../../components/ui/dialog";
 import { Panel } from "../../components/ui/panel";
 import { useUserFilterStore } from "../../store/filterStore";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import {
   invalidateAllDataCount,
   invalidateUserQueries,
@@ -354,51 +354,33 @@ const UserManagementTable = ({ tenant }: TenantType) => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <label className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-surface-container px-3 py-2 text-xs font-semibold text-ink transition-colors hover:bg-surface-container-high">
-            <span className="text-ink-muted">Role:</span>
-            <select
-              value={filterValues.role ?? ""}
-              onChange={(event) =>
-                handleFilterChange("role", event.target.value)
-              }
-              className="cursor-pointer appearance-none bg-transparent pr-2 text-ink outline-none"
-              aria-label="Filter by role"
-            >
-              {roleOptions.map((option) => (
-                <option
-                  key={option.value || "all-roles"}
-                  value={option.value}
-                  className="bg-surface-container text-ink"
-                >
+          <Select value={filterValues.role ?? "all"} onValueChange={(value) => handleFilterChange("role", value)}>
+            <SelectTrigger className="h-10 w-[140px] rounded-xl border border-border bg-surface-container-low px-3.5 text-xs font-medium text-ink hover:bg-surface-container">
+              <SelectValue placeholder="Role: All" />
+            </SelectTrigger>
+            <SelectContent align="start">
+              <SelectItem value="all">All Roles</SelectItem>
+              {roleOptions.slice(1).map((option) => (
+                <SelectItem key={option.value || "all-roles"} value={option.value}>
                   {option.label}
-                </option>
+                </SelectItem>
               ))}
-            </select>
-            <ChevronDown className="size-3 text-ink-muted" />
-          </label>
+            </SelectContent>
+          </Select>
 
-          <label className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-surface-container px-3 py-2 text-xs font-semibold text-ink transition-colors hover:bg-surface-container-high">
-            <span className="text-ink-muted">Status:</span>
-            <select
-              value={filterValues.status ?? ""}
-              onChange={(event) =>
-                handleFilterChange("status", event.target.value)
-              }
-              className="cursor-pointer appearance-none bg-transparent pr-2 text-ink outline-none"
-              aria-label="Filter by status"
-            >
-              {statusOptions.map((option) => (
-                <option
-                  key={option.value || "all-status"}
-                  value={option.value}
-                  className="bg-surface-container text-ink"
-                >
+          <Select value={filterValues.status ?? "all"} onValueChange={(value) => handleFilterChange("status", value)}>
+            <SelectTrigger className="h-10 w-[140px] rounded-xl border border-border bg-surface-container-low px-3.5 text-xs font-medium text-ink hover:bg-surface-container">
+              <SelectValue placeholder="Status: All" />
+            </SelectTrigger>
+            <SelectContent align="start">
+              <SelectItem value="all">All Status</SelectItem>
+              {statusOptions.slice(1).map((option) => (
+                <SelectItem key={option.value || "all-status"} value={option.value}>
                   {option.label}
-                </option>
+                </SelectItem>
               ))}
-            </select>
-            <ChevronDown className="size-3 text-ink-muted" />
-          </label>
+            </SelectContent>
+          </Select>
 
           <DateFilterPopover
             value={filterValues.date}
@@ -412,7 +394,7 @@ const UserManagementTable = ({ tenant }: TenantType) => {
             }}
             format="locale"
             id="date"
-            buttonClassName="h-9 rounded-xl border-0 bg-surface-container px-3 text-xs font-semibold text-ink hover:bg-surface-container-high"
+            buttonClassName="h-10 rounded-xl border border-border bg-surface-container-low px-3.5 text-xs text-ink hover:bg-surface-container"
           />
 
           <button

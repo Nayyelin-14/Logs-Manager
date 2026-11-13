@@ -26,6 +26,9 @@ const getPageMeta = (pathname: string, hash: string): PageMeta => {
     if (hash === "#logs") {
       return { section: "Operations", title: "Event Stream" };
     }
+    if (hash === "#alerts") {
+      return { section: "Detection & Response", title: "Alert Triage" };
+    }
     return { section: "Platform / Management", title: "Administration" };
   }
 

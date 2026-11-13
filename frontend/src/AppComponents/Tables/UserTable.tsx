@@ -22,7 +22,7 @@ interface UserTableProps {
 }
 
 const roleLabel = (role: Role) =>
-  role === "ADMIN" ? "Administrator" : "Member";
+  role === "ADMIN" ? "Administrator" : "User";
 
 const statusLabel = (status: Status) => {
   if (status === "ACTIVE") return "Active";
