@@ -1,34 +1,64 @@
+"""Idempotent demo seed for LogOps.
+
+Creates the demo tenants, users, alert rules and (optionally) sample events.
+Safe to run repeatedly: existing rows are reused and only missing pieces are
+created.
+
+Key handling
+------------
+``demoa`` is the machine-ingest tenant. Its stored ``api_key_hash`` is always
+set to ``sha256(INGEST_API_KEY)`` so HTTP/file/syslog ingestion works right
+after seeding. If ``INGEST_API_KEY`` is missing (or still looks like a
+placeholder), a strong random key is generated, written to the env file this
+checkout uses, and printed exactly once.
+
+Environment
+-----------
+INGEST_API_KEY              machine API key for ``demoa``
+INGEST_DEFAULT_TENANT       default ingest tenant (unused for the hash)
+SEED_ADMIN_PASSWORD         password for the demo admin (optional)
+SEED_VIEWER_A_PASSWORD      password for viewerA (optional)
+SEED_VIEWER_B_PASSWORD      password for viewerB (optional)
+SEED_DEMO_EVENTS            "true"/"false" - seed sample events (default true)
+
+Never commit a real key. ``.env`` is git-ignored.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
 import pathlib
+import secrets
 import sys
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-import asyncio
-import hashlib
-import os
-import secrets
-from sqlalchemy import select, func, cast, text
-from sqlalchemy.exc import IntegrityError
-from passlib.context import CryptContext
-from app.core.database import get_session, async_session_maker
-from app.models.user import User
-from app.models.tenant import Tenant
-from app.models.alert import AlertRule, Alert
-from app.models.events import Event
-from app.core.security import hash_password
-from app.services.ingest_service import IngestionService
-from datetime import datetime, timedelta, timezone
-from uuid import uuid4
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import select, text  # noqa: E402
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+from app.core.config import get_settings  # noqa: E402
+from app.core.database import async_session_maker  # noqa: E402
+from app.core.security import hash_password  # noqa: E402
+from app.models.alert import AlertRule  # noqa: E402
+from app.models.tenant import Tenant  # noqa: E402
+from app.models.user import User  # noqa: E402
+from app.services.ingest_service import IngestionService  # noqa: E402
 
+BACKEND_DIR = pathlib.Path(__file__).resolve().parents[1]
+REPO_ROOT = BACKEND_DIR.parent
+ENV_CANDIDATES = (BACKEND_DIR / ".env", REPO_ROOT / ".env")
 
-def generate_api_key():
-    key = secrets.token_urlsafe(32)
-    key_hash = hashlib.sha256(key.encode()).hexdigest()
-    return key, key_hash
-
+PLACEHOLDER_MARKERS = (
+    "change_me",
+    "changeme",
+    "placeholder",
+    "dev-ingest-key",
+    "your_",
+    "example",
+    "demo-key",
+)
 
 SEED_PASSWORD_ENV_VARS = {
     "admin": "SEED_ADMIN_PASSWORD",
@@ -37,176 +67,402 @@ SEED_PASSWORD_ENV_VARS = {
 }
 
 
-def resolve_seed_passwords() -> dict[str, str]:
-    import os
+def sha256_hex(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
 
-    saas_mode = os.environ.get("SAAS_MODE", "false").strip().lower() in ("1", "true", "yes", "on")
-    passwords: dict[str, str] = {}
+
+def looks_like_placeholder(value: str | None) -> bool:
+    if not value:
+        return True
+    lowered = value.strip().lower()
+    return len(lowered) < 24 or any(marker in lowered for marker in PLACEHOLDER_MARKERS)
+
+
+def write_env_value(name: str, value: str) -> pathlib.Path | None:
+    """Update ``name=value`` in the first writable env file, preserving comments."""
+    for candidate in ENV_CANDIDATES:
+        if not candidate.exists():
+            continue
+        lines = candidate.read_text().splitlines()
+        replaced = False
+        for idx, line in enumerate(lines):
+            if line.strip().startswith(f"{name}="):
+                lines[idx] = f"{name}={value}"
+                replaced = True
+                break
+        if not replaced:
+            lines.append(f"{name}={value}")
+        candidate.write_text("\n".join(lines) + "\n")
+        return candidate
+    return None
+
+
+def resolve_ingest_key() -> tuple[str, bool]:
+    """Return (key, generated). Reuse strong keys; generate when missing/placeholder."""
+    settings = get_settings()
+    configured = (os.environ.get("INGEST_API_KEY") or settings.INGEST_API_KEY or "").strip()
+    if configured and not looks_like_placeholder(configured):
+        return configured, False
+
+    key = secrets.token_hex(32)
+    os.environ["INGEST_API_KEY"] = key
+    env_path = write_env_value("INGEST_API_KEY", key)
+    if env_path:
+        print(f"Generated a new INGEST_API_KEY and wrote it to {env_path}")
+    else:
+        print("Generated a new INGEST_API_KEY (no env file found to persist it)")
+    return key, True
+
+
+def resolve_seed_passwords(existing_usernames: set[str]) -> dict[str, str | None]:
+    """Resolve passwords.
+
+    An explicit env password always wins. Without one, a password is generated
+    only for users that do not exist yet, so re-running the seed does not
+    silently rotate working demo credentials.
+    """
+    saas_mode = os.environ.get("SAAS_MODE", "false").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    resolved: dict[str, str | None] = {}
     generated: dict[str, str] = {}
-    for user, env_var in SEED_PASSWORD_ENV_VARS.items():
+    for username, env_var in SEED_PASSWORD_ENV_VARS.items():
         value = os.environ.get(env_var)
         if value:
-            passwords[user] = value
+            resolved[username] = value
+            continue
+        if username in existing_usernames:
+            resolved[username] = None
             continue
         if saas_mode:
             raise RuntimeError(
-                f"{env_var} must be set when SAAS_MODE=true; refusing to seed with a default password."
+                f"{env_var} must be set when SAAS_MODE=true; refusing to seed "
+                "with a generated password."
             )
-        passwords[user] = secrets.token_urlsafe(18)
-        generated[user] = passwords[user]
+        resolved[username] = secrets.token_urlsafe(18)
+        generated[username] = resolved[username]  # type: ignore[assignment]
 
     if generated:
-        print("=== GENERATED SEED PASSWORDS (shown once; save them now) ===")
-        for user, password in generated.items():
-            print(f"{user}: {password}")
-        print("=== END GENERATED SEED PASSWORDS ===", flush=True)
-    return passwords
+        print("\n=== GENERATED SEED PASSWORDS (shown once; save them now) ===")
+        for username, password in generated.items():
+            print(f"  {username}: {password}")
+        print("=== END GENERATED SEED PASSWORDS ===\n", flush=True)
+    return resolved
 
 
-async def seed_demo_data():
-    async for session in get_session():
+def tenant_id(name: str) -> str:
+    return sha256_hex(f"tenant:{name}")[:25]
+
+
+async def ensure_tenant(
+    session,
+    name: str,
+    api_key: str | None = None,
+    *,
+    align_hash: bool = False,
+) -> tuple[Tenant, bool, str | None]:
+    """Return ``(tenant, created, plaintext_key)``.
+
+    ``align_hash`` is used for ``demoa``: its hash always tracks
+    ``INGEST_API_KEY`` so machine ingestion works after every seed run.
+    Other tenants keep their existing hash unless an explicit key is supplied,
+    which keeps re-runs idempotent.
+    """
+    result = await session.execute(select(Tenant).where(Tenant.name == name))
+    tenant = result.scalar_one_or_none()
+    if tenant is None:
+        key = api_key or secrets.token_hex(32)
+        tenant = Tenant(
+            id=tenant_id(name),
+            name=name,
+            api_key_hash=sha256_hex(key),
+            is_active=True,
+        )
+        session.add(tenant)
+        await session.flush()
+        return tenant, True, key
+
+    if align_hash and api_key:
+        tenant.api_key_hash = sha256_hex(api_key)
+        tenant.is_active = True
+        return tenant, False, api_key
+    if api_key:
+        tenant.api_key_hash = sha256_hex(api_key)
+        tenant.is_active = True
+        return tenant, False, api_key
+    return tenant, False, None
+
+
+async def ensure_user(session, *, username: str, email: str, role: str, tenant, password):
+    result = await session.execute(select(User).where(User.username == username))
+    user = result.scalar_one_or_none()
+    if user is None:
+        user = User(
+            username=username,
+            email=email,
+            password=hash_password(password) if password else hash_password(secrets.token_urlsafe(18)),
+            role=role,
+            tenant=tenant,
+            status="ACTIVE",
+        )
+        session.add(user)
+        return user, True
+    if password:
+        user.password = hash_password(password)
+    return user, False
+
+
+async def ensure_rule(session, *, name: str, **fields) -> tuple[AlertRule, bool]:
+    result = await session.execute(select(AlertRule).where(AlertRule.name == name))
+    rule = result.scalar_one_or_none()
+    if rule is not None:
+        return rule, False
+    rule = AlertRule(id=uuid4().hex[:25], name=name, **fields)
+    session.add(rule)
+    return rule, True
+
+
+async def seed_events(session) -> None:
+    """Seed one sample event per source, guarded by per-scenario markers."""
+    existing = await session.execute(
+        text(
+            "SELECT DISTINCT raw->'raw'->>'scenario' FROM events "
+            "WHERE raw->'raw'->>'_seed' = 'true'"
+        )
+    )
+    seeded = {row[0] for row in existing.fetchall() if row[0]}
+
+    now = datetime.now(timezone.utc)
+    ingest = IngestionService(session)
+
+    def iso(seconds_ago: int = 0) -> str:
+        return (now - timedelta(seconds=seconds_ago)).isoformat().replace("+00:00", "Z")
+
+    def marker(scenario: str, **extra) -> dict:
+        return {"_seed": True, "scenario": scenario, **extra}
+
+    scenarios = {
+        "brute_force": {
+            "tenant": "demoa",
+            "source": "AD",
+            "event_id": 4625,
+            "event_type": "LogonFailed",
+            "user": "demo\\eve",
+            "host": "DC01",
+            "src_ip": "203.0.113.77",
+            "src_port": "49152",
+            "action": "LOGIN",
+            "status": "Failure",
+            "severity": 7,
+            "login_type": 3,
+            "@timestamp": iso(60),
+            "raw": marker("brute_force", index=0),
+            "tags": ["demo", "seed"],
+        },
+        "firewall": {
+            "tenant": "demoa",
+            "source": "firewall",
+            "event_type": "firewall_deny",
+            "action": "DENY",
+            "src_ip": "10.0.0.5",
+            "src_port": 54321,
+            "dst_ip": "8.8.8.8",
+            "dst_port": 53,
+            "protocol": "UDP",
+            "host": "fw01",
+            "rule_name": "block-dns",
+            "description": "DNS query blocked",
+            "severity": 6,
+            "vendor": "Fortinet",
+            "product": "FortiGate",
+            "@timestamp": iso(25),
+            "raw": marker("firewall", sample="syslog_firewall.log"),
+            "tags": ["demo", "seed"],
+        },
+        "network": {
+            "tenant": "demoa",
+            "source": "network",
+            "event_type": "traffic_allowed",
+            "action": "ALLOW",
+            "src_ip": "192.168.1.10",
+            "src_port": 51515,
+            "dst_ip": "1.1.1.1",
+            "dst_port": 443,
+            "protocol": "TCP",
+            "host": "router01",
+            "interface": "Gi0/1",
+            "description": "outbound https",
+            "severity": 3,
+            "vendor": "Cisco",
+            "product": "IOS",
+            "@timestamp": iso(20),
+            "raw": marker("network", sample="syslog_network.log"),
+            "tags": ["demo", "seed"],
+        },
+        "api": {
+            "tenant": "demoa",
+            "source": "api",
+            "event_type": "app_login_failed",
+            "event_subtype": "wrong_password",
+            "user": "svc-api",
+            "src_ip": "203.0.113.40",
+            "action": "LOGIN",
+            "outcome": "failure",
+            "description": "API login failed",
+            "severity": 5,
+            "@timestamp": iso(15),
+            "raw": marker("api", request_id="demo-request-1"),
+            "tags": ["demo", "seed"],
+        },
+        "crowdstrike": {
+            "tenant": "demoa",
+            "source": "crowdstrike",
+            "event_type": "malware_detected",
+            "user": "alice",
+            "host": "WIN-ENG-01",
+            "process": "invoice.exe",
+            "src_ip": "10.0.0.42",
+            "action": "alert",
+            "description": "Malicious executable blocked by Falcon",
+            "severity": 8,
+            "vendor": "crowdstrike",
+            "product": "falcon",
+            "@timestamp": iso(10),
+            "raw": marker(
+                "crowdstrike",
+                DetectName="MalwareDetected",
+                FileName="invoice.exe",
+            ),
+            "tags": ["demo", "seed"],
+        },
+        "m365": {
+            "tenant": "demoa",
+            "source": "m365",
+            "event_type": "UserLoggedIn",
+            "user": "alice@example.com",
+            "src_ip": "203.0.113.20",
+            "action": "LOGIN",
+            "outcome": "success",
+            "status": "Success",
+            "description": "UserLoggedIn",
+            "severity": 2,
+            "vendor": "microsoft",
+            "product": "AzureActiveDirectory",
+            "@timestamp": iso(8),
+            "raw": marker(
+                "m365",
+                Operation="UserLoggedIn",
+                Workload="AzureActiveDirectory",
+            ),
+            "tags": ["demo", "seed"],
+        },
+        "aws_createuser_demoa": {
+            "tenant": "demoa",
+            "source": "aws",
+            "event_type": "CreateUser",
+            "user": "alice",
+            "src_ip": "203.0.113.10",
+            "cloud": {
+                "service": "iam.amazonaws.com",
+                "account_id": "123456789012",
+                "region": "us-east-1",
+            },
+            "action": "CREATE",
+            "severity": 3,
+            "@timestamp": iso(5),
+            "raw": marker(
+                "aws_createuser_demoa",
+                eventName="CreateUser",
+                requestParameters={"userName": "bob"},
+            ),
+            "tags": ["demo", "seed"],
+        },
+        "aws_createuser_demob": {
+            "tenant": "demob",
+            "source": "aws",
+            "event_type": "CreateUser",
+            "user": "admin",
+            "cloud": {
+                "service": "iam",
+                "account_id": "123456789012",
+                "region": "ap-southeast-1",
+            },
+            "action": "CREATE",
+            "severity": 6,
+            "@timestamp": iso(0),
+            "raw": marker(
+                "aws_createuser_demob",
+                eventName="CreateUser",
+                requestParameters={"userName": "temp-user"},
+            ),
+            "tags": ["demo", "seed"],
+        },
+    }
+
+    for scenario, payload in scenarios.items():
+        if scenario in seeded:
+            print(f"  sample event '{scenario}' already exists, skipping")
+            continue
+        await ingest.ingest(payload, source=payload["source"], context={"tenant": payload["tenant"]})
+        print(f"  seeded sample event '{scenario}'")
+
+
+async def run_seed() -> None:
+    ingest_key, key_generated = resolve_ingest_key()
+    demob_key = os.environ.get("DEMOB_API_KEY") or None
+
+    async with async_session_maker() as session:
         try:
-
-            print("Creating tenants...")
-
-
-
-
-            configured_key = os.environ.get("INGEST_API_KEY")
-            demoa_key_created = False
-            if configured_key:
-                demoa_key = configured_key
-                demoa_hash = hashlib.sha256(configured_key.encode()).hexdigest()
-            else:
-                demoa_key, demoa_hash = generate_api_key()
-                demoa_key_created = True
-            demoa_result = await session.execute(
-                select(Tenant).where(Tenant.name == "demoa")
+            print("Seeding demo tenants...")
+            demoa, demoa_created, _ = await ensure_tenant(
+                session, "demoa", ingest_key, align_hash=True
             )
-            demoa_tenant = demoa_result.scalar_one_or_none()
-            if not demoa_tenant:
-                demoa_tenant = Tenant(
-                    id=hashlib.sha256(b"demoa").hexdigest()[:25],
-                    name="demoa",
-                    api_key_hash=demoa_hash,
-                    is_active=True,
-                )
-                session.add(demoa_tenant)
-                await session.flush()
-                demoa_key_created = True
-            elif configured_key:
-                demoa_tenant.api_key_hash = demoa_hash
-                demoa_tenant.is_active = True
-            print(f"  demoa tenant ready (API key shown once only!)")
-
-
-            demob_key, demob_hash = generate_api_key()
-            demob_key_created = False
-            demob_result = await session.execute(
-                select(Tenant).where(Tenant.name == "demob")
+            demob, demob_created, demob_plaintext = await ensure_tenant(
+                session, "demob", demob_key
             )
-            demob_tenant = demob_result.scalar_one_or_none()
-            if not demob_tenant:
-                demob_tenant = Tenant(
-                    id=hashlib.sha256(b"demob").hexdigest()[:25],
-                    name="demob",
-                    api_key_hash=demob_hash,
-                    is_active=True,
-                )
-                session.add(demob_tenant)
-                await session.flush()
-                demob_key_created = True
-            print("  demob tenant ready")
-
             await session.commit()
 
+            # Passwords are resolved after we know which users already exist.
+            existing_users = await session.execute(select(User.username))
+            existing_usernames = {row[0] for row in existing_users.fetchall()}
+            passwords = resolve_seed_passwords(existing_usernames)
 
-            passwords = resolve_seed_passwords()
-
-            admin_result = await session.execute(select(User).where(User.username == "admin"))
-            admin = admin_result.scalar_one_or_none()
-            if not admin:
-                admin = User(
-                    username="admin",
-                    email="admin@demo.local",
-                    password=hash_password(passwords["admin"]),
-                    role="ADMIN",
-                    tenant=None,
-                    status="ACTIVE",
+            print("Seeding demo users...")
+            created_users = []
+            for spec in (
+                ("admin", "admin@demo.local", "ADMIN", None),
+                ("viewerA", "viewerA@demo.local", "VIEWER", "demoa"),
+                ("viewerB", "viewerB@demo.local", "VIEWER", "demob"),
+            ):
+                username, email, role, tenant = spec
+                _, created = await ensure_user(
+                    session,
+                    username=username,
+                    email=email,
+                    role=role,
+                    tenant=tenant,
+                    password=passwords.get(username),
                 )
-                session.add(admin)
-                print("Created admin user")
-
-            viewer_a_result = await session.execute(select(User).where(User.username == "viewerA"))
-            viewer_a = viewer_a_result.scalar_one_or_none()
-            if not viewer_a:
-                viewer_a = User(
-                    username="viewerA",
-                    email="viewerA@demo.local",
-                    password=hash_password(passwords["viewerA"]),
-                    role="VIEWER",
-                    tenant="demoa",
-                    status="ACTIVE",
-                )
-                session.add(viewer_a)
-                print("Created viewerA user")
-
-            viewer_b_result = await session.execute(select(User).where(User.username == "viewerB"))
-            viewer_b = viewer_b_result.scalar_one_or_none()
-            if not viewer_b:
-                viewer_b = User(
-                    username="viewerB",
-                    email="viewerB@demo.local",
-                    password=hash_password(passwords["viewerB"]),
-                    role="VIEWER",
-                    tenant="demob",
-                    status="ACTIVE",
-                )
-                session.add(viewer_b)
-                print("Created viewerB user")
-
+                created_users.append(username if created else None)
+                print(f"  {username}: {'created' if created else 'already exists'}")
             await session.commit()
-            print("Database commit complete.")
 
-
-            print("\n=== API KEYS ===")
-            if demoa_key_created or configured_key:
-                print(f"demoa: {demoa_key}")
-            else:
-                print("demoa: existing key unchanged")
-            if demob_key_created:
-                print(f"demob: {demob_key}")
-            else:
-                print("demob: existing key unchanged")
-
-
-
-            rule_result = await session.execute(
-                select(AlertRule).where(AlertRule.name == "Brute force: repeated failed logins")
-            )
-            rule = rule_result.scalar_one_or_none()
-            if not rule:
-                rule = AlertRule(
-                    id=uuid4().hex[:25],
-                    name="Brute force: repeated failed logins",
-                    description="Triggers when 5+ failed logins from the same src_ip within 5 minutes (all tenants)",
-                    tenant="*",
-                    enabled=True,
-                    severity="high",
-                    filter={"outcome": "failure", "action": "login"},
-                    group_by="src_ip",
-                    threshold=5,
-                    window_minutes=5,
-                    cooldown_minutes=15,
-                    notify={
-                        **(
-                            {"webhook_url": os.environ["ALERT_WEBHOOK_URL"]}
-                            if os.environ.get("ALERT_WEBHOOK_URL")
-                            else {}
-                        ),
-                        "cooldown_minutes": 15,
-                    },
-                    conditions=[
+            print("Seeding demo alert rules...")
+            rule_specs = {
+                "Brute force: repeated failed logins": {
+                    "description": "5+ failed logins from one src_ip within 5 minutes (all tenants)",
+                    "tenant": "*",
+                    "severity": "high",
+                    "filter": {"outcome": "failure", "action": "login"},
+                    "group_by": "src_ip",
+                    "threshold": 5,
+                    "window_minutes": 5,
+                    "cooldown_minutes": 15,
+                    "notify": {"cooldown_minutes": 15},
+                    "conditions": [
                         {
                             "type": "repeated_failures",
                             "groupBy": "src_ip",
@@ -215,31 +471,17 @@ async def seed_demo_data():
                             "cooldownSeconds": 900,
                         }
                     ],
-                )
-                session.add(rule)
-                print("Created brute-force alert rule (all tenants)")
-            else:
-                print("Brute-force alert rule already exists")
-
-
-            rule_malware_result = await session.execute(
-                select(AlertRule).where(AlertRule.name == "CrowdStrike malware detected")
-            )
-            rule_malware = rule_malware_result.scalar_one_or_none()
-            if not rule_malware:
-                rule_malware = AlertRule(
-                    id=uuid4().hex[:25],
-                    name="CrowdStrike malware detected",
-                    description="Triggers on CrowdStrike malware_detected with severity >= 8 (all tenants)",
-                    tenant="*",
-                    enabled=True,
-                    severity="critical",
-                    filter={"event_type": "malware_detected", "severity_gte": 8},
-                    group_by="src_ip",
-                    threshold=1,
-                    window_minutes=5,
-                    cooldown_minutes=15,
-                    conditions=[
+                },
+                "CrowdStrike malware detected": {
+                    "description": "CrowdStrike malware_detected with severity >= 8 (all tenants)",
+                    "tenant": "*",
+                    "severity": "critical",
+                    "filter": {"event_type": "malware_detected", "severity_gte": 8},
+                    "group_by": "src_ip",
+                    "threshold": 1,
+                    "window_minutes": 5,
+                    "cooldown_minutes": 15,
+                    "conditions": [
                         {
                             "type": "event_type",
                             "value": "malware_detected",
@@ -249,31 +491,17 @@ async def seed_demo_data():
                             "filters": {"severity_gte": 8},
                         }
                     ],
-                )
-                session.add(rule_malware)
-                print("Created CrowdStrike malware alert rule (all tenants)")
-            else:
-                print("CrowdStrike malware alert rule already exists")
-
-
-            rule_iam_result = await session.execute(
-                select(AlertRule).where(AlertRule.name == "AWS sensitive IAM change")
-            )
-            rule_iam = rule_iam_result.scalar_one_or_none()
-            if not rule_iam:
-                rule_iam = AlertRule(
-                    id=uuid4().hex[:25],
-                    name="AWS sensitive IAM change",
-                    description="Triggers on AWS CreateUser or AttachUserPolicy events (all tenants)",
-                    tenant="*",
-                    enabled=True,
-                    severity="high",
-                    filter={"event_type": "CreateUser", "source": "aws"},
-                    group_by="src_ip",
-                    threshold=1,
-                    window_minutes=5,
-                    cooldown_minutes=15,
-                    conditions=[
+                },
+                "AWS sensitive IAM change": {
+                    "description": "AWS CreateUser events (all tenants)",
+                    "tenant": "*",
+                    "severity": "high",
+                    "filter": {"event_type": "CreateUser", "source": "aws"},
+                    "group_by": "src_ip",
+                    "threshold": 1,
+                    "window_minutes": 5,
+                    "cooldown_minutes": 15,
+                    "conditions": [
                         {
                             "type": "event_type",
                             "value": "CreateUser",
@@ -283,279 +511,49 @@ async def seed_demo_data():
                             "filters": {"source": "aws"},
                         }
                     ],
-                )
-                session.add(rule_iam)
-                print("Created AWS IAM change alert rule (all tenants)")
-            else:
-                print("AWS IAM change alert rule already exists")
-
+                },
+            }
+            for name, fields in rule_specs.items():
+                _, created = await ensure_rule(session, name=name, enabled=True, **fields)
+                print(f"  {name}: {'created' if created else 'already exists'}")
             await session.commit()
 
-
-
-            # IngestionService stores the supplied raw payload under the
-            # normalized event's ``raw`` key, so the seed marker is nested.
-            # Each scenario is seeded independently: re-running the seed stays
-            # idempotent, and scenarios added later still populate an existing
-            # demo database.
-            existing_result = await session.execute(
-                text(
-                    "SELECT DISTINCT raw->'raw'->>'scenario' FROM events "
-                    "WHERE raw->'raw'->>'_seed' = 'true'"
-                )
-            )
-            seeded_scenarios = {
-                row[0] for row in existing_result.fetchall() if row[0]
-            }
-
-            now = datetime.now(timezone.utc)
-            ingest = IngestionService(session)
-
-            def iso(seconds_ago: int = 0) -> str:
-                return (
-                    now - timedelta(seconds=seconds_ago)
-                ).isoformat().replace("+00:00", "Z")
-
-            def seed_raw(scenario: str, **extra) -> dict:
-                return {"_seed": True, "scenario": scenario, **extra}
-
-            if "brute_force" not in seeded_scenarios:
-                for i in range(6):
-                    await ingest.ingest(
-                        {
-                            "tenant": "demoa",
-                            "source": "AD",
-                            "event_id": 4625,
-                            "event_type": "LogonFailed",
-                            "user": "demo\\eve",
-                            "host": "DC01",
-                            "src_ip": "203.0.113.77",
-                            "src_port": str(49152 + i),
-                            "action": "LOGIN",
-                            "status": "Failure",
-                            "severity": 7,
-                            "login_type": 3,
-                            "@timestamp": iso(60 * i),
-                            "raw": seed_raw("brute_force", index=i),
-                            "tags": ["demo", "seed"],
-                        },
-                        source="AD",
-                        context={"tenant": "demoa"},
-                    )
-                    print(f"Seeded failed login {i + 1}/6 src_ip=203.0.113.77")
+            seed_events_enabled = os.environ.get(
+                "SEED_DEMO_EVENTS", "true"
+            ).strip().lower() not in ("0", "false", "no", "off")
+            if seed_events_enabled:
+                print("Seeding sample events...")
+                await seed_events(session)
+                await session.commit()
             else:
-                print("Brute-force seed events already exist, skipping")
+                print("SEED_DEMO_EVENTS is disabled, skipping sample events")
 
-            if "firewall" not in seeded_scenarios:
-                await ingest.ingest(
-                    {
-                        "tenant": "demoa",
-                        "source": "firewall",
-                        "event_type": "firewall_deny",
-                        "action": "DENY",
-                        "src_ip": "10.0.0.5",
-                        "src_port": 54321,
-                        "dst_ip": "8.8.8.8",
-                        "dst_port": 53,
-                        "protocol": "UDP",
-                        "host": "fw01",
-                        "rule_name": "block-dns",
-                        "description": "DNS query blocked",
-                        "severity": 6,
-                        "vendor": "Fortinet",
-                        "product": "FortiGate",
-                        "@timestamp": iso(25),
-                        "raw": seed_raw("firewall", sample="syslog_firewall.log"),
-                        "tags": ["demo", "seed"],
-                    },
-                    source="FIREWALL",
-                    context={"tenant": "demoa"},
-                )
-                print("Seeded firewall event")
+            print("\n=== DEMO CREDENTIALS ===")
+            if demoa_created or key_generated:
+                print(f"  demoa API key: {ingest_key}")
             else:
-                print("Firewall seed event already exists, skipping")
-
-            if "network" not in seeded_scenarios:
-                await ingest.ingest(
-                    {
-                        "tenant": "demoa",
-                        "source": "network",
-                        "event_type": "traffic_allowed",
-                        "action": "ALLOW",
-                        "src_ip": "192.168.1.10",
-                        "src_port": 51515,
-                        "dst_ip": "1.1.1.1",
-                        "dst_port": 443,
-                        "protocol": "TCP",
-                        "host": "router01",
-                        "interface": "Gi0/1",
-                        "description": "outbound https",
-                        "severity": 3,
-                        "vendor": "Cisco",
-                        "product": "IOS",
-                        "@timestamp": iso(20),
-                        "raw": seed_raw("network", sample="syslog_network.log"),
-                        "tags": ["demo", "seed"],
-                    },
-                    source="NETWORK",
-                    context={"tenant": "demoa"},
-                )
-                print("Seeded network event")
+                print("  demoa API key: unchanged (see INGEST_API_KEY in your env file)")
+            if demob_created and demob_plaintext:
+                print(f"  demob API key: {demob_plaintext}")
             else:
-                print("Network seed event already exists, skipping")
+                print("  demob API key: unchanged")
+            print(f"  admin: admin@demo.local / {passwords['admin'] or '<existing password unchanged>'}")
+            print(f"  viewerA: viewerA@demo.local / {passwords['viewerA'] or '<existing password unchanged>'}")
+            print(f"  viewerB: viewerB@demo.local / {passwords['viewerB'] or '<existing password unchanged>'}")
+            print("=== END DEMO CREDENTIALS ===\n")
 
-            if "api" not in seeded_scenarios:
-                await ingest.ingest(
-                    {
-                        "tenant": "demoa",
-                        "source": "api",
-                        "event_type": "app_login_failed",
-                        "event_subtype": "wrong_password",
-                        "user": "svc-api",
-                        "src_ip": "203.0.113.40",
-                        "action": "LOGIN",
-                        "outcome": "failure",
-                        "description": "API login failed",
-                        "severity": 5,
-                        "@timestamp": iso(15),
-                        "raw": seed_raw("api", request_id="demo-request-1"),
-                        "tags": ["demo", "seed"],
-                    },
-                    source="API",
-                    context={"tenant": "demoa"},
-                )
-                print("Seeded API event")
-            else:
-                print("API seed event already exists, skipping")
-
-            if "crowdstrike" not in seeded_scenarios:
-                await ingest.ingest(
-                    {
-                        "tenant": "demoa",
-                        "source": "crowdstrike",
-                        "event_type": "malware_detected",
-                        "user": "alice",
-                        "host": "WIN-ENG-01",
-                        "process": "invoice.exe",
-                        "src_ip": "10.0.0.42",
-                        "action": "alert",
-                        "description": "Malicious executable blocked by Falcon",
-                        "severity": 8,
-                        "vendor": "crowdstrike",
-                        "product": "falcon",
-                        "@timestamp": iso(10),
-                        "raw": seed_raw(
-                            "crowdstrike",
-                            DetectName="MalwareDetected",
-                            FileName="invoice.exe",
-                        ),
-                        "tags": ["demo", "seed"],
-                    },
-                    source="CROWDSTRIKE",
-                    context={"tenant": "demoa"},
-                )
-                print("Seeded CrowdStrike event")
-            else:
-                print("CrowdStrike seed event already exists, skipping")
-
-            if "m365" not in seeded_scenarios:
-                await ingest.ingest(
-                    {
-                        "tenant": "demoa",
-                        "source": "m365",
-                        "event_type": "UserLoggedIn",
-                        "user": "alice@example.com",
-                        "src_ip": "203.0.113.20",
-                        "action": "LOGIN",
-                        "outcome": "success",
-                        "status": "Success",
-                        "description": "UserLoggedIn",
-                        "severity": 2,
-                        "vendor": "microsoft",
-                        "product": "AzureActiveDirectory",
-                        "@timestamp": iso(8),
-                        "raw": seed_raw(
-                            "m365",
-                            Operation="UserLoggedIn",
-                            Workload="AzureActiveDirectory",
-                        ),
-                        "tags": ["demo", "seed"],
-                    },
-                    source="M365",
-                    context={"tenant": "demoa"},
-                )
-                print("Seeded M365 event")
-            else:
-                print("M365 seed event already exists, skipping")
-
-            if "aws_createuser_demoa" not in seeded_scenarios:
-                await ingest.ingest(
-                    {
-                        "tenant": "demoa",
-                        "source": "aws",
-                        "event_type": "CreateUser",
-                        "user": "alice",
-                        "src_ip": "203.0.113.10",
-                        "cloud": {
-                            "service": "iam.amazonaws.com",
-                            "account_id": "123456789012",
-                            "region": "us-east-1",
-                        },
-                        "action": "CREATE",
-                        "severity": 3,
-                        "@timestamp": iso(5),
-                        "raw": seed_raw(
-                            "aws_createuser_demoa",
-                            eventName="CreateUser",
-                            requestParameters={"userName": "bob"},
-                        ),
-                        "tags": ["demo", "seed"],
-                    },
-                    source="AWS",
-                    context={"tenant": "demoa"},
-                )
-                print("Seeded AWS event (demoa)")
-            else:
-                print("AWS demoa seed event already exists, skipping")
-
-            if "aws_createuser_demob" not in seeded_scenarios:
-                await ingest.ingest(
-                    {
-                        "tenant": "demob",
-                        "source": "aws",
-                        "event_type": "CreateUser",
-                        "user": "admin",
-                        "cloud": {"service": "iam", "account_id": "123456789012", "region": "ap-southeast-1"},
-                        "action": "CREATE",
-                        "severity": 6,
-                        "@timestamp": iso(0),
-                        "raw": seed_raw(
-                            "aws_createuser_demob",
-                            eventName="CreateUser",
-                            requestParameters={"userName": "temp-user"},
-                        ),
-                        "tags": ["demo", "seed"],
-                    },
-                    source="AWS",
-                    context={"tenant": "demob"},
-                )
-                print("Seeded AWS event (demob)")
-            else:
-                print("AWS demob seed event already exists, skipping")
-
-            print("\nSeed complete!")
-
-        except Exception as e:
+            print("Seed complete.")
+        except Exception as exc:  # noqa: BLE001
             await session.rollback()
-            print(f"Seed error: {e}", file=sys.stderr)
-            import traceback
-            traceback.print_exc()
+            print(f"Seed error: {exc}", file=sys.stderr)
             raise
 
 
-async def main():
-    await seed_demo_data()
+def main() -> None:
+    import asyncio
+
+    asyncio.run(run_seed())
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()

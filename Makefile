@@ -8,7 +8,19 @@ COMPOSE_VM := docker compose -p lms_vm -f docker-compose.vm.yml
 TEST_DB_PORT ?= 55432
 TEST_REDIS_PORT ?= 56379
 
-.PHONY: help up down restart logs ps seed test lint validate demo reset maintenance verify env samples frontend-install frontend-check check-env check-files check compose-check test-deps backend-test backend-up backend-down backend-ps backend-shell backend-migrate saas-check saas-smoke set-password set-api-key
+.PHONY: help up down restart logs ps seed seeds demo worker test lint validate maintenance verify env samples frontend-install frontend-check check-env check-files check compose-check test-deps backend-test
+
+# Pick the env file and API port based on whether the Compose stack is up.
+# Falls back to local development (`backend/.env`, port 8000) when Docker is
+# unavailable.
+COMPOSE_BACKEND_UP := $(shell docker info >/dev/null 2>&1 && docker compose -p lms_local -f docker-compose.yml ps -q backend 2>/dev/null | grep -Eq '^[0-9a-f]{12,}$$' && echo yes || echo no)
+ifeq ($(COMPOSE_BACKEND_UP),yes)
+DEMO_ENV_FILE := .env
+DEMO_PORT := 4500
+else
+DEMO_ENV_FILE := backend/.env
+DEMO_PORT := 8000
+endif
 
 help:
 	@echo "Logs Manager - Fullstack assignment targets:"
@@ -18,15 +30,13 @@ help:
 	@echo "  make restart         Restart local Docker Compose stack"
 	@echo "  make logs            Follow container logs"
 	@echo "  make ps              Show container status"
-	@echo "  make env             Create .env from .env.example if missing"
-	@echo "  make seed            Seed demo tenants, users, logs, alert rules"
-	@echo "  make demo            Run bruteforce simulator to trigger alerts"
+	@echo "  make env             Create .env from .env.example and provision a strong INGEST_API_KEY"
+	@echo "  make seed            Seed demo tenants, users, rules and sample events (idempotent)"
+	@echo "  make demo            Run the brute-force simulator against the running stack"
+	@echo "  make worker          Run the alert/retention/notification worker (local or Compose)"
 	@echo "  make test            Run backend pytest tests"
-	@echo "  make lint            Run file size check + backend/frontend lint"
-	@echo "  make validate        Validate configuration and code"
-	@echo "  make maintenance     Run retention maintenance once"
-	@echo "  make reset           Dev data reset (confirmation required, refuses Neon)"
 	@echo "  make verify          Run acceptance checklist against running stack"
+	@echo "  make maintenance     Run retention maintenance once"
 	@echo "  make backend-shell   Shell into backend container"
 	@echo "  make frontend-install  Install frontend dependencies (npm ci)"
 	@echo "  make frontend-check  Frontend lint + typecheck + production build"
@@ -37,7 +47,7 @@ help:
 	@echo "  make saas-check      Validate render.yaml and frontend/vercel.json"
 	@echo "  make saas-smoke      Smoke test a deployed SaaS URL (SAAS_BACKEND_URL, SAAS_FRONTEND_URL)"
 	@echo "  make set-password    Set a user password (IDENTIFIER=email-or-username PASSWORD=...)"
-	@echo "  make set-api-key     Rotate a tenant ingestion key (TENANT=demoa [KEY=...])"
+	@echo "  make set-api-key     Rotate a tenant ingestion key (TENANT=... [KEY=...])"
 	@echo "  make test-deps       Start only db + redis for backend tests"
 
 up: env
@@ -57,32 +67,37 @@ ps:
 
 env:
 	@test -f .env || cp .env.example .env
-	@echo "Using .env (an existing file is never overwritten)"
+	@python3 -c 'import pathlib,re,secrets; p=pathlib.Path(".env"); t=p.read_text(); m=re.search(r"^INGEST_API_KEY=(.*)$$", t, re.M); v=(m.group(1) if m else "").strip(); bad=(not v) or len(v)<24 or any(x in v.lower() for x in ("change_me","changeme","placeholder","dev-ingest-key","your_","example")); t=re.sub(r"^INGEST_API_KEY=.*$$", "INGEST_API_KEY="+secrets.token_hex(32), t, flags=re.M) if bad else t; p.write_text(t); print("Provisioned a strong INGEST_API_KEY in .env" if bad else "Using the existing INGEST_API_KEY from .env")'
 
 seed: env
-	@echo "Waiting for the backend API to become ready..."
-	@for attempt in $$(seq 1 60); do \
-		if $(COMPOSE_LOCAL) exec -T backend curl -fsS http://127.0.0.1:4500/healthz >/dev/null 2>&1; then \
-			echo "Backend is ready."; \
-			break; \
-		fi; \
-		if [ "$$attempt" -eq 60 ]; then \
-			echo "Backend did not become ready within 120s." >&2; \
-			exit 1; \
-		fi; \
-		sleep 2; \
-	done
-	$(COMPOSE_LOCAL) exec -T backend python scripts/seed_demo_data.py
+	@if [ "$(COMPOSE_BACKEND_UP)" = "yes" ]; then \
+		echo "Seeding via Docker Compose..."; \
+		$(COMPOSE_LOCAL) exec -T backend python scripts/seed_demo_data.py; \
+	else \
+		echo "Seeding against the local backend (backend/.env)..."; \
+		cd $(BACKEND_DIR) && set -a && . ./.env && set +a && .venv/bin/python scripts/seed_demo_data.py; \
+	fi
 
 seeds: seed
 
 demo: env
-	@python3 $(REPO_ROOT)/samples/simulator.py \
+	@set -a; . ./$(DEMO_ENV_FILE); set +a; \
+	python3 $(REPO_ROOT)/samples/simulator.py \
 		--rate 20 --duration 15 --scenario bruteforce \
-		--tenants demoA \
-		--url http://localhost:4500 \
-		--api-key "$${INGEST_API_KEY:-dev-ingest-key-change-me}" \
-		--syslog-host 127.0.0.1 --syslog-port 514
+		--tenants "$${INGEST_DEFAULT_TENANT:-demoa}" \
+		--url "$${DEMO_URL:-http://localhost:$(DEMO_PORT)}" \
+		--api-key "$${INGEST_API_KEY:?INGEST_API_KEY missing; run make env}" \
+		--syslog-host "$${DEMO_SYSLOG_HOST:-127.0.0.1}" \
+		--syslog-port "$${SYSLOG_HOST_PORT:-$${SYSLOG_UDP_PORT:-514}}"
+
+worker:
+	@if [ "$(COMPOSE_BACKEND_UP)" = "yes" ]; then \
+		echo "Starting worker in the Compose backend container..."; \
+		$(COMPOSE_LOCAL) exec backend python -m app.worker; \
+	else \
+		echo "Starting local worker (Ctrl+C to stop)..."; \
+		cd $(BACKEND_DIR) && set -a && . ./.env && set +a && .venv/bin/python -m app.worker; \
+	fi
 
 backend-up: up
 backend-down: down
@@ -124,7 +139,7 @@ set-password:
 	cd $(BACKEND_DIR) && .venv/bin/python3 scripts/set_password.py "$$IDENTIFIER" "$$PASSWORD"
 
 set-api-key:
-	@test -n "$$TENANT" || (echo "usage: make set-api-key TENANT=demoa [KEY=...]"; exit 1)
+	@test -n "$$TENANT" || (echo "usage: make set-api-key TENANT=... [KEY=...]"; exit 1)
 	cd $(BACKEND_DIR) && .venv/bin/python3 scripts/set_api_key.py "$$TENANT" "$${KEY:-}"
 
 test-deps: env
@@ -133,26 +148,8 @@ test-deps: env
 backend-migrate:
 	@cd $(BACKEND_DIR) && .venv/bin/python -m alembic upgrade head
 
-maintenance: env
+maintenance:
 	$(COMPOSE_LOCAL) exec -T backend python -m app.services.retention --days $${RETENTION_DAYS:-7}
-
-demo-retention: env
-	bash $(REPO_ROOT)/scripts/demo_retention.sh
-
-reset: env
-	@echo -n "This will destroy all data. Type 'yes' to continue: " && read ans && \
-	if [ "$$ans" = "yes" ]; then \
-		case "$$(grep DATABASE_URL .env 2>/dev/null | cut -d= -f2)" in \
-			*neon*|*Neon*) echo "Refusing to reset Neon database."; exit 1 ;; \
-		esac; \
-		$(COMPOSE_LOCAL) down -v 2>/dev/null || true; \
-		$(COMPOSE_LOCAL) up -d --build; \
-		echo "Waiting for services..."; \
-		sleep 10; \
-		$(COMPOSE_LOCAL) exec -T backend python scripts/seed_demo_data.py; \
-	else \
-		echo "Reset cancelled."; \
-	fi
 
 validate:
 	@echo "Validating configuration..."
@@ -160,7 +157,6 @@ validate:
 	@test -f docker-compose.vm.yml && echo "Compose (VM): OK" || (echo "Compose (VM): MISSING"; exit 1)
 	@test -f .env.example && echo ".env.example: OK" || (echo ".env.example: MISSING"; exit 1)
 	@test -f $(BACKEND_DIR)/app/main.py && echo "FastAPI app: OK" || (echo "FastAPI app: MISSING"; exit 1)
-	@test -f $(BACKEND_DIR)/scripts/seed_demo_data.py && echo "Seed script: OK" || (echo "Seed script: MISSING"; exit 1)
 	@test -d $(REPO_ROOT)/ingest && echo "Ingest directory: OK" || (echo "Ingest dir: MISSING"; exit 1)
 	@test -f $(REPO_ROOT)/samples/simulator.py && echo "Simulator: OK" || (echo "Simulator: MISSING"; exit 1)
 	@echo "Validation complete"

@@ -104,7 +104,7 @@ done
 
 echo ""
 echo "[3] POST /ingest sample JSON (4.3) then searchable"
-SAMPLE='{"tenant":"demoA","source":"api","event_type":"app_login_failed","user":"alice","ip":"203.0.113.7","reason":"wrong_password","@timestamp":"2026-11-05T10:00:00Z"}'
+SAMPLE='{"tenant":"demoa","source":"api","event_type":"app_login_failed","user":"alice","ip":"203.0.113.7","reason":"wrong_password","@timestamp":"2026-11-05T10:00:00Z"}'
 INGEST_CODE=$(http_code -s -X POST "$BASE_URL/ingest" -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" -d "$SAMPLE")
 [[ "$INGEST_CODE" =~ ^2 ]] && pass "POST /ingest accepted sample (HTTP $INGEST_CODE)" || fail "POST /ingest rejected sample (HTTP $INGEST_CODE: $(cat /tmp/ac_body))"
 sleep 1
@@ -163,7 +163,7 @@ if [[ -z "$BRUTE_IP" ]]; then
 fi
 WEBHOOKS_BEFORE=$(webhook_count "$BRUTE_IP")
 python3 "$ROOT_DIR/samples/simulator.py" --rate 20 --duration 10 --scenario bruteforce \
-  --tenants demoA --url "$BASE_URL" --api-key "$API_KEY" \
+  --tenants demoa --url "$BASE_URL" --api-key "$API_KEY" \
   --syslog-host "$SYSLOG_HOST" --syslog-port "$SYSLOG_PORT" --brute-ip "$BRUTE_IP" >/dev/null 2>&1 &
 SIM_PID=$!
 wait $SIM_PID 2>/dev/null || true
@@ -181,16 +181,16 @@ WEBHOOK_DELTA=$((WEBHOOKS_AFTER - WEBHOOKS_BEFORE))
 [[ "$WEBHOOK_DELTA" -eq 1 ]] && pass "Webhook receiver logged exactly 1 delivery for IP $BRUTE_IP" || fail "Expected 1 webhook delivery for IP $BRUTE_IP, got $WEBHOOK_DELTA"
 
 echo ""
-echo "[7] RBAC: viewer-a sees only demoA, not demoB"
+echo "[7] RBAC: viewer-a sees only demoa, not demob"
 LOGIN_CODE=$(http_code -s -c "$VIEWER_JAR" -X POST "$BASE_URL/api/auth/login" -H "Content-Type: application/json" \
   -d "{\"email\":\"$VIEWER_A_EMAIL\",\"password\":\"$VIEWER_A_PASSWORD\"}")
 if [[ "$LOGIN_CODE" =~ ^2 ]]; then
-  DEMOB_CODE=$(http_code -s -b "$VIEWER_JAR" "$BASE_URL/api/get-logs?tenant=demoB&limit=5")
+  DEMOB_CODE=$(http_code -s -b "$VIEWER_JAR" "$BASE_URL/api/get-logs?tenant=demob&limit=5")
   if [[ "$DEMOB_CODE" =~ ^2 ]]; then
-    DEMOB_COUNT=$(python3 -c "import json; d=json.load(open('/tmp/ac_body')); print(sum(1 for l in d.get('logs',[]) if l.get('tenant')=='demoB'))" 2>/dev/null || echo 0)
-    [[ "$DEMOB_COUNT" -eq 0 ]] && pass "Viewer-a gets zero demoB rows (tenant isolation enforced)" || fail "Viewer-a can see demoB data ($DEMOB_COUNT rows)"
+    DEMOB_COUNT=$(python3 -c "import json; d=json.load(open('/tmp/ac_body')); print(sum(1 for l in d.get('logs',[]) if l.get('tenant')=='demob'))" 2>/dev/null || echo 0)
+    [[ "$DEMOB_COUNT" -eq 0 ]] && pass "Viewer-a gets zero demob rows (tenant isolation enforced)" || fail "Viewer-a can see demob data ($DEMOB_COUNT rows)"
   else
-    pass "Viewer-a demoB access properly restricted (HTTP $DEMOB_CODE)"
+    pass "Viewer-a demob access properly restricted (HTTP $DEMOB_CODE)"
   fi
 else
   fail "Viewer-a login failed (HTTP $LOGIN_CODE)"

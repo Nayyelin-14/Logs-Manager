@@ -1,15 +1,55 @@
 # Log Manager — 30-Minute Demo Guide
 
-A step-by-step demo script matching the assignment acceptance checklist.
+A step-by-step demo script that matches the assignment acceptance checklist.
 Total: ~30 minutes.
 
 ## Prerequisites
- 
- - Stack running: `make up && make seed`
- - Demo credentials (after seed):
-   - Printed to stdout during seeding
-   - Set via `SEED_ADMIN_PASSWORD`, `SEED_VIEWER_A_PASSWORD`, `SEED_VIEWER_B_PASSWORD` env vars
- - API key: printed at seed time, or check `demoa` tenant in the UI
+
+Docker path (recommended):
+
+```bash
+cp .env.example .env      # or: make env (also provisions a strong API key)
+# edit .env: database/redis URLs, secrets, DOMAIN, and notification settings
+make up                   # builds and starts Caddy, backend, ingest, worker, db, redis
+make seed                 # idempotent: tenants, users, rules, sample events
+```
+
+Local development path (no Docker):
+
+```bash
+cd backend && cp .env.example .env   # if needed; configure DATABASE_URL/REDIS_URL
+# For local alert links, set PUBLIC_APP_URL=http://localhost:5173 in backend/.env.
+cd .. && make seed                   # seeds via backend/.env and the local venv
+make worker                          # optional: dedicated worker process
+```
+
+`make seed` is safe to run repeatedly:
+
+- creates/updates `demoa` and `demob` tenants;
+- stores `sha256(INGEST_API_KEY)` on `demoa` so machine ingestion works;
+- creates `admin`, `viewerA`, `viewerB` if missing;
+- creates the brute-force, malware, and IAM sample rules;
+- seeds one sample event per source (disable with `SEED_DEMO_EVENTS=false`);
+- prints generated passwords and any newly generated API key **once**. Secrets
+  are written only to git-ignored `.env` files.
+
+Demo credentials (unless pinned through `SEED_*_PASSWORD`):
+
+- Admin: `admin@demo.local`
+- Viewer A: `viewerA@demo.local` (tenant `demoa`)
+- Viewer B: `viewerB@demo.local` (tenant `demob`)
+- API key: `INGEST_API_KEY` in the env file used by the stack
+
+Set `SEED_ADMIN_PASSWORD`, `SEED_VIEWER_A_PASSWORD`, and
+`SEED_VIEWER_B_PASSWORD` before seeding to pin the passwords.
+
+Useful endpoints:
+
+| Target | Docker (Caddy) | Local dev |
+| --- | --- | --- |
+| UI | `https://localhost/` | `http://localhost:5173/` |
+| API | `https://localhost/api` or `http://localhost:4500/api` | `http://localhost:8000/api` |
+| Syslog | `127.0.0.1:514` (default) | `127.0.0.1:5514` |
 
 ---
 
@@ -18,266 +58,253 @@ Total: ~30 minutes.
 Open `docs/architecture.md` and walk through the Mermaid diagram:
 
 ```
-Sources → Ingest (syslog 514, HTTP /ingest, file upload) →
-Normalize (Pydantic NormalizedEvent) →
+Sources → Ingest (syslog, HTTP /ingest, file upload) →
+Normalize →
 PostgreSQL (JSONB + GIN) →
 Search/Stats API →
-React Dashboard
+React dashboard
                                     ↓
-                           Alert Worker (30s sweep) →
-                           Alerts UI + Webhook
+                           Alert worker (30s sweep) →
+                           Alerts UI + email/webhook
 ```
 
-Key points to explain:
-- 7 source types normalized to one common schema
-- Tenant isolation enforced server-side (VIEWER = own tenant)
-- Alert rules are stored data, evaluated every 30 seconds
-- Retention ≥7 days (deletion based on ingested_at)
+Key points:
+
+- 7 source types normalize to one schema; the original payload stays in `raw`.
+- Tenant isolation is enforced server-side (VIEWER = own tenant only).
+- Alert rules are stored data, evaluated on write and by the 30-second worker
+  sweep (set `WORKER_EMBEDDED=true` in local dev, or run `make worker`).
+- Retention defaults to 7 days, based on `ingested_at`.
 
 ---
 
-## 1. Live ingest via logger / curl / upload (6 min)
+## 1. Live ingest: syslog / HTTP / file upload (6 min)
 
-### 1a. Syslog (UDP + TCP on port 514)
+Set the API key once:
 
 ```bash
-# UDP - firewall sample
+# Docker
+export LMS_API=http://localhost:4500/api
+export INGEST_API_KEY="$(grep '^INGEST_API_KEY=' .env | cut -d= -f2-)"
+
+# Local dev
+export LMS_API=http://localhost:8000/api
+export INGEST_API_KEY="$(grep '^INGEST_API_KEY=' backend/.env | cut -d= -f2-)"
+```
+
+### 1a. Native syslog (UDP + TCP)
+
+The dedicated `ingest` container always listens on **5514** internally. The
+host port is `${SYSLOG_HOST_PORT}` (default `514`). On Docker Desktop/WSL2, or
+when host port 514 is busy, set `SYSLOG_HOST_PORT=5514`.
+
+```bash
+# UDP — firewall sample
 logger --udp --server 127.0.0.1 --port 514 \
   '<134>Aug 20 12:44:56 fw01 vendor=demo product=ngfw action=deny \
   src=10.0.1.10 dst=8.8.8.8 spt=5353 dpt=53 proto=udp \
   msg="DNS blocked" policy=Block-DNS'
 
-# TCP - router sample
+# TCP — router sample
 echo '<190>Aug 20 13:01:02 r1 if=ge-0/0/1 event=link-down \
 mac=aa:bb:cc:dd:ee:ff reason=carrier-loss' | nc 127.0.0.1 514
 ```
 
-Wait ~10 seconds, then open the UI at `https://localhost/` (or
-`https://localhost:${HTTPS_PORT}/` if you changed the port) and verify the
-firewall/network events appear in the logs table.
+Local dev uses the backend listener on 5514:
 
-This is the native self-hosted path. In SaaS, demonstrate the same lines through
-the HTTPS endpoint instead:
+```bash
+SYSLOG_PORT=5514 ./samples/send_syslog.sh udp samples/syslog_firewall.log
+SYSLOG_PORT=5514 ./samples/send_syslog.sh tcp samples/syslog_network.log
+```
+
+Wait ~10 seconds and confirm the firewall/network events in **Event Stream**.
+
+Hosted SaaS has no native listener; post the same lines over HTTPS:
 
 ```bash
 SYSLOG_HTTP_URL=https://<project>.vercel.app/api/ingest/syslog \
-  INGEST_API_KEY='<demoa-api-key>' \
-  samples/send_syslog_http.sh samples/syslog_firewall.log
+  INGEST_API_KEY="$INGEST_API_KEY" \
+  ./samples/send_syslog_http.sh samples/syslog_firewall.log
 ```
 
-### 1b. HTTP POST /ingest (sample 4.3)
+### 1b. HTTP `POST /ingest`
 
 ```bash
-curl -X POST http://localhost:4500/ingest \
+curl -sS -X POST "$LMS_API/ingest" \
   -H "Content-Type: application/json" \
-  -H "X-API-Key: <demoa-api-key>" \
+  -H "X-API-Key: $INGEST_API_KEY" \
   -d '{
-    "tenant": "demoA",
+    "tenant": "demoa",
     "source": "api",
     "event_type": "app_login_failed",
     "user": "alice",
     "ip": "203.0.113.7",
     "reason": "wrong_password",
+    "severity": 5,
     "@timestamp": "2026-11-05T10:00:00Z"
   }'
 ```
 
-Then search:
-```bash
-curl -s "http://localhost:4500/api/get-logs?source=api&user=alice" \
-  -H "X-API-Key: <demoa-api-key>"
-```
+`app_login_failed` is normalized to `action=login`, `outcome=failure` even when
+the producer omits `action`. That is what makes API login failures count toward
+repeated-failure rules.
 
-### 1c. File upload (AWS/M365/AD)
+### 1c. File upload (AWS / M365 / AD)
 
 ```bash
-# AWS CloudTrail
-curl -X POST http://localhost:4500/ingest/file \
-  -H "X-API-Key: <demoa-api-key>" \
-  -F "file=@samples/aws_cloudtrail.json" \
-  -F "source=aws"
+curl -sS -X POST "$LMS_API/ingest/file" \
+  -H "X-API-Key: $INGEST_API_KEY" \
+  -F "file=@samples/aws_cloudtrail.json" -F "source=aws"
 
-# Microsoft 365
-curl -X POST http://localhost:4500/ingest/file \
-  -H "X-API-Key: <demoa-api-key>" \
-  -F "file=@samples/m365_audit.json" \
-  -F "source=m365"
+curl -sS -X POST "$LMS_API/ingest/file" \
+  -H "X-API-Key: $INGEST_API_KEY" \
+  -F "file=@samples/m365_audit.json" -F "source=m365"
 
-# Active Directory
-curl -X POST http://localhost:4500/ingest/file \
-  -H "X-API-Key: <demoa-api-key>" \
-  -F "file=@samples/ad_4625.json" \
-  -F "source=ad"
+curl -sS -X POST "$LMS_API/ingest/file" \
+  -H "X-API-Key: $INGEST_API_KEY" \
+  -F "file=@samples/ad_4625.json" -F "source=ad"
 ```
 
-Verify normalized fields in the UI (event_type, src_ip, user, cloud fields,
-etc.).
+Verify normalized fields in the UI (event type, source IP, user, cloud fields).
 
 ---
 
 ## 2. Raw vs normalized (3 min)
 
-Fetch one event's detail (normalized fields plus the original payload in `raw`):
+Fetch a session cookie and one event:
 
 ```bash
-curl -s -b /tmp/cookies "http://localhost:4500/api/get-logs?limit=1" | \
-  python3 -c 'import json,sys; print(json.load(sys.stdin)["logs"][0]["id"])'
+curl -c /tmp/cookies -X POST "$LMS_API/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"admin@demo.local","password":"<admin-password>"}'
 
-curl -s -b /tmp/cookies http://localhost:4500/api/events/<event-id> | python3 -m json.tool
+curl -s -b /tmp/cookies "$LMS_API/events?limit=1"
 ```
 
-Show the normalized fields (ts, tenant, source, event_type, severity, action,
-outcome, src_ip, user, host, etc.) and the preserved `raw` JSON. A tenant
-VIEWER or tenant-bound ADMIN gets HTTP 404 for another tenant's event, while a
-platform ADMIN (tenant `NULL`) can read any tenant.
-
-Demonstrate that a syslog message, an AWS CloudTrail record, and an AD event
-all look the same in normalized form, with the original preserved in `raw`.
-A row-click detail drawer in the web UI is a future enhancement; the API above
-is the supported path today.
+The response shows normalized fields (`ts`, `tenant`, `source`, `event_type`,
+`severity`, `action`, `outcome`, `src_ip`, `user`, `description`, …) plus the
+preserved `raw` payload. A tenant VIEWER or tenant-bound ADMIN receives a
+filtered or 403 response for another tenant, while a platform ADMIN (tenant
+`NULL`) can read all tenants.
 
 ---
 
 ## 3. Search and dashboard (5 min)
 
-In the UI dashboard:
+Dashboard:
 
-- **KPI cards**: total events, failed logins, open alerts, active sources
-- **Timeline chart**: stacked by source, showing event volume over time
-- **Top 10 Source IPs**: bar chart of most frequent source IPs
-- **Top 10 Users**: bar chart of most active users
-- **Top Event Types**: bar chart of event type distribution
-- **Source distribution**: pie chart
+- KPI cards: total events, failed logins, open alerts, active sources
+- Timeline stacked by source
+- Top source IPs, top users, top event types, source distribution
 
-Apply filters:
-- Time range: 15m, 1h, 24h, 7d, or custom
-- Tenant: Admin can select "All" or a specific tenant; Viewer is locked to their own
-- Source: multi-select (firewall, network, api, crowdstrike, aws, m365, ad)
+Filters:
 
-Verify that changing any filter re-queries all widgets.
+- Time range: 15m, 1h, 24h, 7d, custom
+- Tenant: platform admin can pick “All” or one tenant; viewers are locked to
+  their own tenant
+- Source multi-select, severity, user, source IP, free-text search
+
+Every filter change re-queries all widgets. The Event Stream metrics reflect the
+currently loaded page, not the whole result set.
 
 ---
 
-## 4. Bruteforce simulator → alert + webhook (5 min)
-
-Run the simulator in bruteforce mode:
+## 4. Brute-force simulator → alert → notifications (5 min)
 
 ```bash
 make demo
 ```
 
-This runs:
+`make demo` picks the right API port and env file automatically:
+
+- Compose stack up: `http://localhost:4500`, key from root `.env`
+- Local dev: `http://localhost:8000`, key from `backend/.env`
+
+Under the hood:
+
 ```bash
-python3 samples/simulator.py \
-  --rate 20 --duration 15 --scenario bruteforce \
-  --tenants demoA \
+python3 samples/simulator.py --rate 20 --duration 15 --scenario bruteforce \
+  --tenants demoa \
   --url http://localhost:4500 \
-  --api-key <demoa-api-key> \
+  --api-key "$INGEST_API_KEY" \
   --syslog-host 127.0.0.1 --syslog-port 514
 ```
 
-This generates ≥8 AD 4625 (failed logon) and api app_login_failed events from
-IP 203.0.113.77 within 60 seconds.
-
+This generates failed AD logons and `app_login_failed` API events from one IP.
 Observe:
-- The seeded "Brute force: repeated failed logins" rule (5 failures / 5 min per
-  src_ip, all tenants) fires
-- An alert appears in the Alerts page with status=open, severity=high
-- The alert shows group_value=203.0.113.77, count≥5
-- If a webhook URL is configured on the rule, the webhook-receiver logs it
 
-Check the webhook receiver:
-```bash
-curl -s http://localhost:8008/alerts
-```
+- The seeded “Brute force: repeated failed logins” rule fires (5 failures /
+  5 min per `src_ip`, all tenants).
+- Alert Triage shows an open, high-severity alert with the source IP and count.
+- The alert detail shows per-channel notification status.
+- Re-running immediately does not duplicate the alert during the 15-minute
+  cooldown.
 
-Demonstrate cooldown: run the simulator again immediately — no duplicate alert
-is created within the cooldown window (15 minutes by default).
+If you need to prove the background sweep rather than on-write evaluation,
+ingest events **before** creating the rule, wait up to 35 seconds, then refresh
+Alert Triage.
 
 ---
 
-## 5. RBAC: viewer-a vs demoB (3 min)
+## 5. RBAC: viewer A vs viewer B (3 min)
 
-Log in as viewerA@demo.local / (seed-printed-password):
-
-1. Open the dashboard — only demoA data is shown
-2. Open the logs page — no demoB events appear
-3. Try to access demoB directly via API:
+1. Log in as `viewerA@demo.local` — only `demoa` data is visible.
+2. Log in as `viewerB@demo.local` — only `demob` data is visible.
+3. As viewer A, try to read another tenant:
 
 ```bash
-# Login as viewer-a to get a session cookie
- curl -c /tmp/cookies -X POST http://localhost:4500/api/auth/login \
-   -H "Content-Type: application/json" \
-   -d '{"email":"viewerA@demo.local","password":"<viewerA-password>"}'
-
-# Try to see demoB data - should return zero demoB rows
-curl -b /tmp/cookies "http://localhost:4500/api/get-logs?tenant=demoB&limit=5"
+curl -b /tmp/viewerA-cookies "$LMS_API/get-alerts?tenant=demob&limit=5"
 ```
 
-4. Try to create a rule as viewer — should return 403:
+The response is still scoped to `demoa`; a tenant VIEWER never receives another
+tenant’s rows. Custom `X-Tenant` headers are ignored for reads.
+
+4. As viewer A, try to create a rule:
+
 ```bash
-curl -b /tmp/cookies -X POST http://localhost:4500/api/create-alertRule \
+curl -b /tmp/viewerA-cookies -X POST "$LMS_API/create-alertRule" \
   -H "Content-Type: application/json" \
-  -d '{"name":"test","tenant":"demoA","conditions":[{"type":"event_type","value":"test"}]}'
+  -H "X-XSRF-TOKEN: <csrf-cookie-value>" \
+  -d '{"name":"test","tenant":"demoa","severity":"low","conditions":[{"type":"event_type","value":"test"}]}'
 ```
 
-Log in as admin@demo.local and verify admin can see all tenants and create rules.
+Expect `403` (admin-only).
 
 ---
 
 ## 6. Public HTTPS URL (3 min)
 
-For the SaaS deployment, open the Vercel URL. Vercel and Render manage TLS, so
-there is no domain or certificate work:
+SaaS: Vercel/Render manage TLS.
 
 ```bash
 curl -sSI https://<project>.vercel.app/
 curl -s -o /dev/null -w '%{http_code}\n' https://<project>.vercel.app/api/get-logs
 ```
 
-For a self-hosted appliance with a domain, set `DOMAIN`, `CADDY_EMAIL`, and
-`CADDY_BIND_IP=0.0.0.0` in `.env`, then start the standard Compose file. Caddy
-requests a certificate once DNS points at the host:
-
-```bash
-CADDY_BIND_IP=0.0.0.0
-DOMAIN=logs.example.com
-CADDY_EMAIL=admin@example.com
-make up
-```
-
-For a local appliance without a domain, Caddy uses an internal certificate and
-the browser shows a warning. Document that as expected. `docker-compose.vm.yml`
-is an internal deployment artifact and is not used for the self-hosted demo.
+Self-hosted appliance with a domain: set `DOMAIN`, `CADDY_EMAIL`, and
+`CADDY_BIND_IP` in `.env`, then `make up`. Caddy obtains the certificate once
+DNS points at the host. Without a domain, Caddy uses an internal certificate and
+the browser shows a warning.
 
 ---
 
 ## 7. Retention (3 min)
 
-Check retention configuration:
-
 ```bash
-grep RETENTION_DAYS .env
-# RETENTION_DAYS=7
+grep RETENTION_DAYS .env       # default 7
+make maintenance               # purge once
 ```
 
-Run maintenance manually:
-
-```bash
-make maintenance
-```
-
-Verify that events older than 7 days (based on ingested_at) are purged.
-The worker runs this hourly automatically.
+The worker also runs retention at startup and hourly. Events older than
+`RETENTION_DAYS` (by `ingested_at`) are deleted.
 
 ---
 
 ## Demo credentials hand-off
- 
- Give reviewers the credentials verbally or in a separate secure channel —
- **never commit them to the repository**:
- 
- - Admin: admin@demo.local / (seed-printed-password)
- - Viewer A: viewerA@demo.local / (seed-printed-password) (demoA)
- - Viewer B: viewerB@demo.local / (seed-printed-password) (demoB)
- - API key: printed at `make seed` time (demoa tenant)
+
+Share credentials through a secure channel — never commit them:
+
+- Admin: `admin@demo.local` / seed password
+- Viewer A: `viewerA@demo.local` / seed password (`demoa`)
+- Viewer B: `viewerB@demo.local` / seed password (`demob`)
+- API key: `INGEST_API_KEY` (printed once if newly generated)

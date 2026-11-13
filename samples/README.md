@@ -3,16 +3,31 @@
 All HTTP requests use the machine API key, not a browser JWT cookie:
 
 ```bash
+# Docker Compose stack
 export LMS_API_URL=http://localhost:4500/api
-export INGEST_API_KEY=change_me_to_a_long_random_value
+export INGEST_API_KEY="$(grep '^INGEST_API_KEY=' .env | cut -d= -f2-)"
+
+# Local backend
+export LMS_API_URL=http://localhost:8000/api
+export INGEST_API_KEY="$(grep '^INGEST_API_KEY=' backend/.env | cut -d= -f2-)"
 ```
 
-The API key must be configured in `.env` and linked to the `demoa` tenant by
-seeding (or by rotating the tenant key in the admin UI):
+Provision the key and link it to the `demoa` tenant with the real setup path:
+
+```bash
+make env     # creates .env and replaces a placeholder INGEST_API_KEY
+make seed    # stores sha256(INGEST_API_KEY) on demoa; idempotent
+```
+
+`make seed` writes `INGEST_API_KEY` to the env file it can access and prints the
+plaintext key only when it had to generate a new one. The matching tenant hash is
+always
+`sha256(key)`, which is exactly what `verify_api_key` compares. Do not commit a
+real key; `.env` is git-ignored.
 
 ```dotenv
-INGEST_API_KEY=change_me_to_a_long_random_value
-INGEST_DEFAULT_TENANT=demoA
+INGEST_API_KEY=<generated-or-provided-key>
+INGEST_DEFAULT_TENANT=demoa
 INGEST_API_USERNAME=log-forwarder
 ```
 
@@ -27,7 +42,7 @@ container. Configure it in the root `.env`:
 ```dotenv
 SYSLOG_ENABLED=true
 SYSLOG_HOST_PORT=514
-SYSLOG_TENANT=demoA
+SYSLOG_TENANT=demoa
 SYSLOG_SOURCE=firewall
 SYSLOG_UDP_PORT=5514
 SYSLOG_TCP_PORT=5514
@@ -37,6 +52,10 @@ The container always listens on 5514; `SYSLOG_HOST_PORT` is the host-side port.
 If host port 514 is busy (or Docker Desktop/WSL2 refuses it), set
 `SYSLOG_HOST_PORT=5514` and send to 5514. The API container does not open a
 Syslog port.
+
+In local development (no Docker), set `SYSLOG_ENABLED=true` in `backend/.env`;
+the backend then listens directly on `SYSLOG_UDP_PORT`/`SYSLOG_TCP_PORT`
+(default 5514).
 
 Hosted SaaS has no native listener. Use the HTTPS endpoint instead:
 
