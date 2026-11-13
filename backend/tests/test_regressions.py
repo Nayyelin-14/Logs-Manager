@@ -1,0 +1,203 @@
+"""Regression tests for the prioritized LogOps fixes.
+
+Each test exercises the same public surface the UI uses:
+
+* ``P0-1`` - the machine key created by ``make seed`` works on ``/ingest``.
+* ``P1-4`` - three API login failures create a repeated-failures alert.
+* ``P1-3`` - a viewer cannot cross the tenant boundary with a tampered query.
+* ``P2-1`` - vendor CamelCase event types are stored canonically and remain
+  searchable by either spelling.
+
+The suite relies on ``conftest.py``'s disposable test database (Postgres on
+``TEST_DB_PORT``) and the seed script, exactly like CI does.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import uuid
+
+from conftest import (
+    ADMIN_EMAIL,
+    ADMIN_PASSWORD,
+    VIEWER_A_EMAIL,
+    VIEWER_A_PASSWORD,
+    VIEWER_B_EMAIL,
+    VIEWER_B_PASSWORD,
+    login,
+)
+
+API_KEY_HEADER = "X-API-Key"
+
+
+def _headers(api_key: str) -> dict:
+    return {API_KEY_HEADER: api_key, "Content-Type": "application/json"}
+
+
+_IP_SEQUENCE = itertools.count(10)
+
+
+def _unique_ip() -> str:
+    # TEST-NET-3 range; a monotonic last octet keeps the three tests in this
+    # module from sharing a rule group value.
+    return f"198.51.100.{next(_IP_SEQUENCE)}"
+
+
+def test_seeded_ingest_key_is_accepted_and_event_type_is_canonical(
+    client, seeded_api_key
+):
+    """A key aligned by the seed script must pass the public /ingest route."""
+    key = seeded_api_key
+    marker = f"regression-seed-key-{uuid.uuid4().hex[:8]}"
+    src_ip = _unique_ip()
+
+    response = client.post(
+        "/ingest",
+        json={
+            "source": "ad",
+            "event_type": "LogonFailed",
+            "event_id": 4625,
+            "user": marker,
+            "src_ip": src_ip,
+            "status": "Failure",
+            "severity": 7,
+            "description": marker,
+        },
+        headers=_headers(key),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["success"] is True
+    assert body["eventId"]
+
+    login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    logs = client.get(
+        "/api/events", params={"src_ip": src_ip, "q": marker, "limit": 10}
+    ).json()["logs"]
+    assert len(logs) == 1, logs
+    event = logs[0]
+    assert event["id"] == body["eventId"]
+    assert event["tenant"] == "demoa"
+    # Storage form is lower snake case even though the vendor sent LogonFailed.
+    assert event["eventType"] == "logon_failed"
+
+    # The Event Stream filter accepts both the canonical value and the legacy
+    # vendor spelling.
+    for value in ("logon_failed", "LogonFailed"):
+        filtered = client.get(
+            "/api/events",
+            params={
+                "tenant": "demoa",
+                "event_type": value,
+                "src_ip": src_ip,
+                "q": marker,
+                "limit": 10,
+            },
+        )
+        assert filtered.status_code == 200, filtered.text
+        assert [row["id"] for row in filtered.json()["logs"]] == [body["eventId"]], value
+
+
+def test_three_api_login_failures_create_an_alert(client, api_key):
+    """The reported case: 3 app_login_failed events from one IP -> alert."""
+    login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    rule_name = f"regression-api-login-{uuid.uuid4().hex[:8]}"
+    src_ip = _unique_ip()
+
+    created = client.post(
+        "/api/create-alertRule",
+        json={
+            "name": rule_name,
+            "tenant": "demoa",
+            "description": "Regression: three API login failures from one IP",
+            "severity": "medium",
+            "conditions": [
+                {
+                    "type": "repeated_failures",
+                    "groupBy": "src_ip",
+                    "threshold": 3,
+                    "windowSeconds": 300,
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    rules = client.get("/api/get-rules", params={"tenant": "demoa", "limit": 100}).json()["rules"]
+    rule = next(item for item in rules if item["name"] == rule_name)
+    # The API derives the evaluator type when the client omits rule_type.
+    assert rule["rule_type"] == "repeated_failures"
+
+    for index in range(3):
+        response = client.post(
+            "/api/ingest",
+            json={
+                "source": "api",
+                "event_type": "app_login_failed",
+                "user": f"regression-alice-{index}",
+                "ip": src_ip,
+                "severity": 5,
+                "description": f"{rule_name} failure {index}",
+            },
+            headers=_headers(api_key),
+        )
+        assert response.status_code == 200, response.text
+
+    alerts = client.get(
+        "/api/get-alerts", params={"tenant": "demoa", "limit": 100}
+    ).json()["alerts"]
+    matches = [
+        alert for alert in alerts if alert.get("title") == f"Alert: {rule_name}"
+    ]
+    assert matches, f"no alert for {src_ip}; alerts={json.dumps(alerts)[:500]}"
+    alert = matches[0]
+    assert alert["count"] == 3
+    assert f"src_ip={src_ip}" in (alert.get("description") or "")
+    assert "(3 events in 5 min)" in (alert.get("description") or "")
+
+
+def test_viewer_cannot_read_another_tenant(client, api_key_demob):
+    """A viewer stays inside their tenant even with a tampered query string."""
+    marker = f"regression-cross-tenant-{uuid.uuid4().hex[:8]}"
+    src_ip = _unique_ip()
+
+    ingested = client.post(
+        "/api/ingest",
+        json={
+            "source": "api",
+            "event_type": "app_login_failed",
+            "user": marker,
+            "ip": src_ip,
+            "severity": 7,
+            "description": marker,
+        },
+        headers=_headers(api_key_demob),
+    )
+    assert ingested.status_code == 200, ingested.text
+
+    login(client, VIEWER_A_EMAIL, VIEWER_A_PASSWORD)
+    tampered = client.get(
+        "/api/events", params={"tenant": "demob", "q": marker, "limit": 50}
+    )
+    assert tampered.status_code in (200, 403), tampered.text
+    if tampered.status_code == 200:
+        rows = tampered.json()["logs"]
+        assert all(row["tenant"] != "demob" for row in rows), rows
+        assert not any(marker in json.dumps(row, default=str) for row in rows), rows
+
+    tampered_alerts = client.get("/api/get-alerts", params={"tenant": "demob", "limit": 50})
+    assert tampered_alerts.status_code in (200, 403), tampered_alerts.text
+    if tampered_alerts.status_code == 200:
+        assert all(
+            alert["tenant"] != "demob" for alert in tampered_alerts.json()["alerts"]
+        )
+
+    # The event is visible to a viewer in its own tenant, so the denial above is
+    # scoping and not a missing write.
+    login(client, VIEWER_B_EMAIL, VIEWER_B_PASSWORD)
+    own = client.get("/api/events", params={"tenant": "demob", "q": marker, "limit": 50})
+    assert own.status_code == 200, own.text
+    assert any(
+        marker in json.dumps(row, default=str) for row in own.json()["logs"]
+    ), own.text

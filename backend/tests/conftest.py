@@ -30,6 +30,12 @@ os.environ.setdefault("SEED_ADMIN_PASSWORD", _ADMIN_PASSWORD)
 os.environ.setdefault("SEED_VIEWER_A_PASSWORD", _VIEWER_A_PASSWORD)
 os.environ.setdefault("SEED_VIEWER_B_PASSWORD", _VIEWER_B_PASSWORD)
 
+# Deterministic machine-ingest key for the test database. The seed script
+# aligns demoa.api_key_hash with this value, which is what ``make seed`` does
+# in a real checkout. Tests must not depend on (or write) a developer's .env.
+SEED_INGEST_API_KEY = "test-ingest-key-0123456789abcdef0123456789abcdef"
+os.environ["INGEST_API_KEY"] = SEED_INGEST_API_KEY
+
 
 _POSTGRES_USER = os.environ.get("POSTGRES_USER", "logs")
 _POSTGRES_PASSWORD = os.environ.get("POSTGRES_PASSWORD", "postgres_pass")
@@ -244,6 +250,16 @@ def api_key_demob(test_database):
 @pytest.fixture()
 def api_key(api_key_demoa):
     return api_key_demoa
+
+
+@pytest.fixture()
+def seeded_api_key(test_database):
+    """Re-assert the key the seed script stores on ``demoa``.
+
+    Other suites rotate the demoa hash to a deterministic fixture key, so this
+    fixture makes the seeded-key regression independent of test order.
+    """
+    return _assign_tenant_api_key("demoa", SEED_INGEST_API_KEY)
 
 
 @pytest.fixture(autouse=True)
