@@ -57,4 +57,4 @@ asyncio.run(test())
   sleep 2
 done
 echo "PostgreSQL is ready - starting backend"
-exec uvicorn app.main:app --host 0.0.0.0 --port "${PORT:-4500}"
+exec uvicorn app.main:app --host 0.0.0.0 --port "${APP_PORT:-${PORT:-4501}}"

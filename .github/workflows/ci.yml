@@ -362,7 +362,6 @@ jobs:
           done
           CADDY_IP=$("${DC[@]}" ps -q caddy | xargs docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}')
           echo "Caddy IP: ${CADDY_IP}"
-          "${DC[@]}" exec -T backend python scripts/seed_demo_data.py >/dev/null
           echo "Checking Caddy -> SPA..."
           "${DC[@]}" exec -T backend curl -sk --resolve "localhost:443:${CADDY_IP}" https://localhost/ | grep -qi '<!doctype html'
           "${DC[@]}" exec -T backend curl -sk --resolve "localhost:443:${CADDY_IP}" https://localhost/logs | grep -qi '<!doctype html'
