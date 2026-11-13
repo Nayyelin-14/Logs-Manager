@@ -35,7 +35,7 @@ import {
   type FormData,
   type IngestResponse,
 } from "./multiSourceLog.schema";
-import { SourceFields } from "./multiSourceLogFields";
+import { SourceFields, CommonEventFields } from "./multiSourceLogFields";
 
 interface TenantOption {
   id: string;
@@ -116,12 +116,45 @@ export function MultiSourceLogForm({
   const onSubmit = (data: FormData) => {
     // The platform-admin tenant list resolves asynchronously; fall back to the
     // preselected tenant so a fast submit cannot post an empty tenant.
-    createLog(
-      { ...data, tenant: data.tenant || preferredTenant },
-      {
-        onSuccess: () => setIsOpen(false),
+    const { tagsInput, raw, timestamp, ...rest } = data;
+    const payload: Record<string, unknown> = {
+      ...rest,
+      tenant: data.tenant || preferredTenant,
+    };
+
+    if (timestamp?.trim()) {
+      // ``datetime-local`` omits seconds and the offset. The form labels the
+      // value as UTC, so complete it to an explicit UTC instant.
+      const withSeconds = timestamp.length === 16 ? `${timestamp}:00` : timestamp;
+      payload.timestamp = /(?:Z|[+-]\d{2}:\d{2})$/.test(withSeconds)
+        ? withSeconds
+        : `${withSeconds}Z`;
+    }
+
+    if (tagsInput?.trim()) {
+      payload.tags = tagsInput
+        .split(",")
+        .map((tag) => tag.trim())
+        .filter(Boolean);
+    }
+
+    if (raw?.trim()) {
+      // Validated by the Zod schema before submit; keep the object shape the
+      // parsers expect instead of sending a JSON string.
+      payload.raw = JSON.parse(raw);
+    }
+
+    // Omit untouched optional fields so they do not overwrite parser-derived
+    // values (for example an empty ``status`` or ``severity``).
+    for (const [key, value] of Object.entries(payload)) {
+      if (value === "" || value === undefined || value === null) {
+        delete payload[key];
       }
-    );
+    }
+
+    createLog(payload, {
+      onSuccess: () => setIsOpen(false),
+    });
   };
 
   return (
@@ -209,6 +242,10 @@ export function MultiSourceLogForm({
               </span>
             </div>
             <SourceFields control={form.control} source={selectedSource} />
+            <div className="border-t border-border pt-3.5">
+              <p className="app-eyebrow mb-3">Common event fields</p>
+              <CommonEventFields control={form.control} />
+            </div>
           </div>
         )}
 

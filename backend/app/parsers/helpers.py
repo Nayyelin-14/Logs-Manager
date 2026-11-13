@@ -152,6 +152,23 @@ def safe_tags(value: Any) -> List[str]:
     return []
 
 
+def explicit_outcome(event: Any, payload: Any = None) -> Optional[str]:
+    """Return a caller-supplied outcome when it is one of the known values.
+
+    The UI exposes an explicit outcome override for events whose status field
+    is ambiguous. Parsers fall back to :func:`determine_outcome` when this
+    returns ``None``.
+    """
+    value = safe_string(pick(event, ["outcome", "Outcome"]))
+    if not value and payload is not None:
+        value = safe_string(pick(payload, ["outcome", "Outcome"]))
+    if value:
+        normalized = value.strip().lower()
+        if normalized in ("success", "failure", "unknown"):
+            return normalized
+    return None
+
+
 def get_firewall_event_type(action: Any) -> str:
     action_str = safe_string(action).upper() if safe_string(action) else None
     if not action_str:

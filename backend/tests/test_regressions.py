@@ -17,6 +17,7 @@ from __future__ import annotations
 import itertools
 import json
 import uuid
+from datetime import datetime, timezone
 
 from conftest import (
     ADMIN_EMAIL,
@@ -155,6 +156,59 @@ def test_three_api_login_failures_create_an_alert(client, api_key):
     assert alert["count"] == 3
     assert f"src_ip={src_ip}" in (alert.get("description") or "")
     assert "(3 events in 5 min)" in (alert.get("description") or "")
+
+
+def test_firewall_ingest_persists_the_common_schema(client, api_key):
+    """Every field exposed by the firewall form reaches the stored row."""
+    login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    marker = f"regression-schema-{uuid.uuid4().hex[:8]}"
+    src_ip = _unique_ip()
+    event_ts = datetime.now(timezone.utc).isoformat()
+
+    response = client.post(
+        "/api/ingest",
+        json={
+            "source": "firewall",
+            "event_type": "firewall_deny",
+            "action": "DENY",
+            "src_ip": src_ip,
+            "src_port": 51413,
+            "dst_ip": "10.0.0.5",
+            "dst_port": 443,
+            "protocol": "TCP",
+            "host": "fw-regression-01",
+            "severity": 8,
+            "priority": 134,
+            "rule_name": "regression-deny",
+            "rule_id": "rule-regression-1",
+            "description": marker,
+            "tags": ["regression", marker],
+            "timestamp": event_ts,
+        },
+        headers=_headers(api_key),
+    )
+    assert response.status_code == 200, response.text
+    event_id = response.json()["eventId"]
+
+    logs = client.get(
+        "/api/events", params={"tenant": "demoa", "src_ip": src_ip, "limit": 10}
+    ).json()["logs"]
+    event = next(row for row in logs if row["id"] == event_id)
+
+    assert event["eventType"] == "firewall_deny"
+    assert event["action"] == "deny"
+    assert event["srcIp"] == src_ip
+    assert event["srcPort"] == 51413
+    assert event["dstIp"] == "10.0.0.5"
+    assert event["dstPort"] == 443
+    assert event["protocol"] == "TCP"
+    assert event["host"] == "fw-regression-01"
+    assert event["severity"] == 8
+    assert event["ruleName"] == "regression-deny"
+    assert event["ruleId"] == "rule-regression-1"
+    assert event["description"] == marker
+    assert marker in event["tags"]
+    assert event["timestamp"].startswith(event_ts[:19])
 
 
 def test_viewer_cannot_read_another_tenant(client, api_key_demob):
