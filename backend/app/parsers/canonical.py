@@ -1,6 +1,7 @@
 from enum import Enum
 from typing import Dict, List, Optional, Set
 from app.models.enums import Source
+from app.parsers.helpers import normalize_event_type_name
 class CanonicalEventMapping:
     def __init__(self, canonical: str, aliases: List[str], sources: List[Source] = None, description: str = ""):
         self.canonical = canonical
@@ -20,6 +21,8 @@ CANONICAL_EVENT_TAXONOMY: Dict[str, CanonicalEventMapping] = {
             "user_logged_in",
             "UserLoggedIn",
             "UserLoginSuccess",
+            "app_login_success",
+            "application_login_success",
         ],
         sources=[Source.AD, Source.M365, Source.API],
         description="Successful user login",
@@ -35,6 +38,8 @@ CANONICAL_EVENT_TAXONOMY: Dict[str, CanonicalEventMapping] = {
             "failed_logon",
             "login_failure",
             "logon_failure",
+            "auth_failed",
+            "authentication_failed",
             "UserLoggedIn",
             "MailboxLogin",
         ],
@@ -300,8 +305,15 @@ def resolve_canonical_event_type(
     if not event_type:
         return "unknown"
 
-    normalized = event_type.lower().strip()
-    canonical = _CANONICAL_EVENT_MAP.get(normalized)
+    normalized = normalize_event_type_name(event_type)
+
+    # The alias table stores lower-case spellings without CamelCase
+    # boundaries. The compact lookup keeps the historical winner for ambiguous
+    # aliases (``UserLoggedIn`` -> ``m365_user_login``, not ``login_success``),
+    # while the exact lookup handles already-normalized names.
+    canonical = _CANONICAL_EVENT_MAP.get(normalized.replace("_", ""))
+    if canonical is None:
+        canonical = _CANONICAL_EVENT_MAP.get(normalized)
     if canonical:
         return canonical
 
@@ -309,7 +321,7 @@ def resolve_canonical_event_type(
         for mapping in CANONICAL_EVENT_TAXONOMY.values():
             if mapping.sources and source in mapping.sources:
                 for alias in mapping.aliases:
-                    if alias.lower() == normalized:
+                    if normalize_event_type_name(alias) == normalized:
                         return mapping.canonical
     return normalized.replace(" ", "_").replace("-", "_").replace(".", "_")
 
@@ -317,14 +329,14 @@ def get_aliases_for_canonical(canonical: str) -> List[str]:
     return CANONICAL_EVENT_TAXONOMY.get(canonical, CanonicalEventMapping("", [])).aliases
 
 def is_known_event_type(event_type: str, source: Optional[Source] = None) -> bool:
-    normalized = event_type.lower().strip()
-    if normalized in _CANONICAL_EVENT_MAP:
+    normalized = normalize_event_type_name(event_type)
+    if normalized in _CANONICAL_EVENT_MAP or normalized.replace("_", "") in _CANONICAL_EVENT_MAP:
         return True
     if source:
         for mapping in CANONICAL_EVENT_TAXONOMY.values():
             if mapping.sources and source in mapping.sources:
                 for alias in mapping.aliases:
-                    if alias.lower() == normalized:
+                    if normalize_event_type_name(alias) == normalized:
                         return True
     return False
 def get_canonical_events_for_source(source: Source) -> List[str]:

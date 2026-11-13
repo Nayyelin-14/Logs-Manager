@@ -33,6 +33,7 @@ class Event(Base):
     product = Column(String(100), nullable=True)
     event_type = Column("event_type", String(200), nullable=False)
     event_subtype = Column("event_subtype", String(200), nullable=True)
+    description = Column("description", Text, nullable=True)
     severity = Column(Integer, nullable=False)
     action = Column(ActionEnum, nullable=True)
     action_detail = Column("action_detail", String(255), nullable=True)

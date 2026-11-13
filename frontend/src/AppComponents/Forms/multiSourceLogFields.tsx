@@ -50,6 +50,7 @@ const SOURCE_FIELDS: Record<Source, SourceFieldConfig[]> = {
     { name: "loginType", label: "Login Type", type: "number" },
     { name: "eventId", label: "Event ID", type: "number" },
     { name: "ip", label: "IP Address", placeholder: "203.0.113.77" },
+    { name: "status", label: "Status", placeholder: "Failure" },
   ],
   [Source.M365]: [
     { name: "user", label: "User", placeholder: "bob@demo.local" },
@@ -91,6 +92,10 @@ export function SourceFields({ control, source }: SourceFieldsProps) {
               <FormControl>
                 <Input
                   {...field}
+                  // Optional numeric fields start as ``undefined``; rendering
+                  // that as a value makes React warn when it later becomes a
+                  // string. Keep the input controlled from the first render.
+                  value={field.value ?? ""}
                   type={config.type}
                   placeholder={config.placeholder}
                   min={config.min}

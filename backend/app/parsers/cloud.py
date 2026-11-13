@@ -24,6 +24,26 @@ CROWDSTRIKE_ACTION_MAP: Dict[str, str] = {
     None: "alert",
 }
 
+# CloudTrail's ``eventSource`` is a DNS suffix (``iam.amazonaws.com``) while
+# documented API payloads use a short name (``iam``). Normalize both so events
+# from the API and file ingestion group under the same service.
+AWS_SERVICE_ALIASES: Dict[str, str] = {
+    "monitoring": "cloudwatch",
+    "events": "eventbridge",
+    "logs": "cloudwatch_logs",
+    "email": "ses",
+}
+
+
+def normalize_aws_service(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    service = str(value).strip().lower()
+    if service.endswith(".amazonaws.com"):
+        service = service[: -len(".amazonaws.com")]
+    service = service.strip(" .")
+    return AWS_SERVICE_ALIASES.get(service, service) or None
+
 
 def normalize_aws(event: Dict[str, Any]) -> Dict[str, Any]:
     payload = as_record(event.get("raw")) or event
@@ -33,7 +53,10 @@ def normalize_aws(event: Dict[str, Any]) -> Dict[str, Any]:
     )
     canonical_event_type = resolve_canonical_event_type(original_event_type, Source.AWS)
     error_code = safe_string(pick(event, ["errorCode", "error_code"])) or pick(payload, ["errorCode", "error_code"])
-    cloud_service = safe_string(pick(event, ["cloudService", "cloud.service"])) or safe_string(pick(payload, ["eventSource", "event_source"]))
+    cloud_service = normalize_aws_service(
+        safe_string(pick(event, ["cloudService", "cloud.service"]))
+        or safe_string(pick(payload, ["eventSource", "event_source"]))
+    )
 
     status = safe_string(pick(event, ["status"])) or safe_string(pick(payload, ["errorCode"]))
 

@@ -83,7 +83,8 @@ def _event_payload(log: Event) -> dict:
         "user": log.user_name,
         "srcIp": log.src_ip,
         "dstIp": log.dst_ip,
-        "description": log.raw.get("description") if isinstance(log.raw, dict) else None,
+        "description": log.description
+        or (log.raw.get("description") if isinstance(log.raw, dict) else None),
         "severity": log.severity,
         "severityLevel": _severity_level(log.severity),
         "tenant": log.tenant,
@@ -213,7 +214,16 @@ async def search_logs(
 
     event_type = filters.event_type or filters.eventType
     if event_type and str(event_type).strip():
-        conditions.append(func.lower(Event.event_type) == str(event_type).strip().lower())
+        # Match like alert rules do: ignore case and separators so the UI
+        # filter finds both new canonical values (``logon_failed``) and legacy
+        # vendor spellings already stored in the table (``LogonFailed``).
+        wanted = (
+            str(event_type).strip().lower().replace("_", "").replace("-", "")
+        )
+        conditions.append(
+            func.lower(func.replace(func.replace(Event.event_type, "_", ""), "-", ""))
+            == wanted
+        )
 
     if filters.severity and str(filters.severity).strip():
         sev = str(filters.severity).strip().lower()

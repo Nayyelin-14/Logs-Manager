@@ -6,6 +6,32 @@ from app.parsers.helpers import (
     SecurityEventInput, determine_outcome,
 )
 from app.parsers.canonical import resolve_canonical_event_type, infer_source_from_event
+
+_ACTION_KEYWORDS = (
+    (("logout", "logoff", "signout", "sign_out"), "LOGOUT"),
+    (("login", "logon", "signin", "sign_in"), "LOGIN"),
+    (("create", "add_", "added"), "CREATE"),
+    (("delete", "remove", "removed"), "DELETE"),
+    (("deny", "denied", "block", "drop", "reject"), "DENY"),
+    (("allow", "allowed", "permit", "accept"), "ALLOW"),
+)
+
+
+def infer_action_from_event_type(event_type: Optional[str]) -> Optional[str]:
+    """Map an event type such as ``app_login_failed`` to an Action value.
+
+    API producers often send only ``event_type`` (no ``action`` field). Alert
+    rules keyed on ``action=login`` must still match those events, so derive the
+    action from well-known event-type keywords.
+    """
+    value = (event_type or "").strip().lower()
+    if not value:
+        return None
+    for keywords, action in _ACTION_KEYWORDS:
+        if any(keyword in value for keyword in keywords):
+            return action
+    return None
+
 def normalize_syslog(event: Dict[str, Any]) -> Dict[str, Any]:
     priority = safe_number(pick(event, ["priority", "pri", "PRI", "Priority"]))
     action = pick(event, ["action", "Action", "act", "disposition"])
@@ -72,7 +98,10 @@ def normalize_api(event: Dict[str, Any]) -> Dict[str, Any]:
     severity = safe_severity(pick(event, ["severity", "Severity"]))
     if severity is None:
         severity = safe_severity(pick(payload, ["severity", "Severity"]))
-    action = safe_string(pick(event, ["action", "Action"])).upper() if safe_string(pick(event, ["action", "Action"])) else None
+    action = safe_string(pick(event, ["action", "Action"])) or safe_string(
+        pick(payload, ["action", "Action", "act"])
+    )
+    action = action.upper() if action else infer_action_from_event_type(original_event_type)
     outcome = determine_outcome(
         event_type=original_event_type,
         canonical_event_type=canonical_event_type,
@@ -105,7 +134,7 @@ def normalize_api(event: Dict[str, Any]) -> Dict[str, Any]:
         "status_code": safe_number(pick(event, ["statusCode", "status_code"])),
         "action": action,
         "rule_name": safe_string(pick(event, ["ruleName", "rule_name"])),
-        "description": safe_string(pick(event, ["reason", "description", "message", "msg"])) or "",
+        "description": safe_string(pick(event, ["description", "reason", "message", "msg"])) or "",
         "status": status,
         "outcome": outcome,
         "raw": event,
