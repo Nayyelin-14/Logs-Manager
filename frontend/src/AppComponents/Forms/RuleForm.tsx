@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { useQuery } from "@tanstack/react-query";
@@ -52,20 +52,27 @@ interface TenantOption {
 
 const FIELD_OPTIONS = [
   { value: "action", label: "Action" },
-  { value: "eventType", label: "Event type" },
-  { value: "severity", label: "Severity" },
-  { value: "srcIp", label: "Source IP" },
-  { value: "dstIp", label: "Destination IP" },
-  { value: "user", label: "User" },
+  { value: "event_type", label: "Event type" },
+  { value: "outcome", label: "Outcome" },
+  { value: "source", label: "Source" },
+  { value: "severity_gte", label: "Severity (≥)" },
+  { value: "src_ip", label: "Source IP" },
+  { value: "dst_ip", label: "Destination IP" },
+  { value: "user_name", label: "User" },
   { value: "host", label: "Host" },
   { value: "process", label: "Process" },
-  { value: "status", label: "Status" },
+  { value: "status_code", label: "HTTP status code" },
 ];
 
 const GROUP_BY_OPTIONS = [
-  { value: "srcIp", label: "Source IP" },
-  { value: "user", label: "User" },
+  { value: "src_ip", label: "Source IP" },
+  { value: "user_name", label: "User" },
   { value: "host", label: "Host" },
+];
+
+const RULE_TYPE_OPTIONS = [
+  { value: "threshold", label: "Threshold" },
+  { value: "repeated_failures", label: "Repeated failures" },
 ];
 
 const SEVERITY_OPTIONS = [
@@ -75,6 +82,51 @@ const SEVERITY_OPTIONS = [
   { value: "critical", label: "Critical" },
 ];
 
+type RuleCondition = {
+  type: string;
+  value?: string;
+  field?: string;
+  threshold?: number | string;
+  windowSeconds?: number | string;
+  groupBy?: string;
+};
+
+/**
+ * Mirror the evaluator filter the backend derives from the primary condition.
+ * The same object drives the live preview and the submitted ``filter`` so the
+ * advanced JSON cannot accidentally replace the condition filter.
+ */
+function deriveConditionFilter(condition?: RuleCondition | null) {
+  const filter: Record<string, unknown> = {};
+  if (!condition?.type) return filter;
+
+  const value = condition.value?.trim();
+  switch (condition.type) {
+    case "event_type":
+    case "threshold_count":
+      if (value) filter.event_type = value;
+      break;
+    case "severity_min": {
+      const severity = Number(value);
+      if (Number.isFinite(severity)) filter.severity_gte = severity;
+      break;
+    }
+    case "field_value":
+      if (condition.field && value) {
+        filter[condition.field] =
+          condition.field === "action" ? value.toLowerCase() : value;
+      }
+      break;
+    case "repeated_failures":
+      filter.outcome = "failure";
+      filter.action = "login";
+      break;
+    default:
+      break;
+  }
+  return filter;
+}
+
 // Condition type explanations
 const CONDITION_TYPE_EXPLANATIONS: Record<string, string> = {
   event_type:
@@ -82,7 +134,7 @@ const CONDITION_TYPE_EXPLANATIONS: Record<string, string> = {
   severity_min: "Match events with severity at or above the chosen threshold.",
   field_value: "Match events where a specific field contains an exact value.",
   repeated_failures:
-    "Match when multiple matching events occur within a time window.",
+    "Match failed logins grouped by a field, alerting once the count threshold is reached inside the time window.",
 };
 
 export function AlertRuleForm({
@@ -119,7 +171,31 @@ export function AlertRuleForm({
     ? (scopedTenant ?? tenantOptions[0] ?? "")
     : (user?.tenant ?? scopedTenant ?? "");
 
-  const currentCondition = rule?.conditions?.[0];
+  const currentCondition = rule?.conditions?.[0] as RuleCondition | undefined;
+  const ruleNotify = (rule?.notify ?? {}) as {
+    emails?: string[] | string;
+    email?: string;
+    webhook_url?: string;
+  };
+  const storedEmails = Array.isArray(ruleNotify.emails)
+    ? ruleNotify.emails
+    : ruleNotify.emails
+      ? [ruleNotify.emails]
+      : ruleNotify.email
+        ? [ruleNotify.email]
+        : [];
+  const existingFilter = (rule?.filter ?? {}) as Record<string, unknown>;
+  const derivedForExisting = deriveConditionFilter(currentCondition);
+  const extraFilterEntries = Object.entries(existingFilter).filter(
+    ([key]) => !(key in derivedForExisting)
+  );
+  const storedGroupBy =
+    rule?.group_by === "user_name"
+      ? "user_name"
+      : rule?.group_by === "host"
+        ? "host"
+        : "src_ip";
+
   const form = useForm<AlertRuleFormValues>({
     resolver: zodResolver(AlertRuleSchema),
     defaultValues: rule
@@ -131,6 +207,20 @@ export function AlertRuleForm({
           severity:
             (rule.severity as "low" | "medium" | "high" | "critical") ??
             "medium",
+          ruleType:
+            rule.rule_type === "repeated_failures"
+              ? "repeated_failures"
+              : "threshold",
+          groupBy: storedGroupBy,
+          threshold: String(rule.threshold ?? 5),
+          windowMinutes: String(rule.window_minutes ?? 5),
+          cooldownMinutes: String(rule.cooldown_minutes ?? 15),
+          notifyEmails: storedEmails.join(", "),
+          notifyWebhookUrl: ruleNotify.webhook_url ?? "",
+          filterJson:
+            extraFilterEntries.length > 0
+              ? JSON.stringify(Object.fromEntries(extraFilterEntries), null, 2)
+              : "",
           conditions: [
             {
               type:
@@ -146,17 +236,16 @@ export function AlertRuleForm({
                 currentCondition?.value === undefined
                   ? ""
                   : String(currentCondition.value),
-              threshold: String(currentCondition?.threshold ?? 1),
-              windowSeconds: String(currentCondition?.windowSeconds ?? 60),
+              threshold: String(rule.threshold ?? currentCondition?.threshold ?? 5),
+              windowSeconds: String(
+                (rule.window_minutes ?? 5) * 60
+              ),
               groupBy:
-                currentCondition?.groupBy === "src_ip"
-                  ? "srcIp"
-                  : currentCondition?.groupBy === "user_name"
-                    ? "user"
-                    : ((currentCondition?.groupBy as
-                        | "srcIp"
-                        | "user"
-                        | "host") ?? "srcIp"),
+                storedGroupBy === "user_name"
+                  ? "user"
+                  : storedGroupBy === "host"
+                    ? "host"
+                    : "srcIp",
             },
           ],
         }
@@ -173,6 +262,22 @@ export function AlertRuleForm({
       form.setValue("tenant", preferredTenant, { shouldValidate: true });
     }
   }, [form, rule, preferredTenant]);
+
+  // Keep rule_type aligned with the primary condition unless the operator
+  // explicitly overrides it afterwards. The backend derives the same value.
+  const watchedConditionType = form.watch("conditions.0.type");
+  const previousConditionType = useRef(watchedConditionType);
+  useEffect(() => {
+    if (previousConditionType.current === watchedConditionType) return;
+    previousConditionType.current = watchedConditionType;
+    form.setValue(
+      "ruleType",
+      watchedConditionType === "repeated_failures"
+        ? "repeated_failures"
+        : "threshold",
+      { shouldValidate: true }
+    );
+  }, [watchedConditionType, form]);
 
   const { mutate: createRule, isPending } = useAppMutation({
     endpoint: rule ? `/update-rule/${rule.id}` : "/create-alertRule",
@@ -196,81 +301,155 @@ export function AlertRuleForm({
 
     // Send only the fields the API accepts. Empty optional strings are omitted
     // so the backend's "value must not be blank" validator is not triggered.
-    const cleanedData = {
-      ...data,
-      // The platform-admin tenant list loads asynchronously; never submit an
-      // empty tenant while the preselected value is available.
-      tenant: data.tenant || preferredTenant,
-      conditions: data.conditions.map((c) => {
-        const condition: Record<string, unknown> = { type: c.type };
+    const threshold = toNumber(data.threshold) ?? 5;
+    const windowMinutes = toNumber(data.windowMinutes) ?? 5;
+    const cooldownMinutes = toNumber(data.cooldownMinutes) ?? 15;
+    const emails = (data.notifyEmails ?? "")
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
 
-        const value = c.value?.trim();
-        if (value) condition.value = value;
+    const notify: Record<string, unknown> = {
+      cooldown_minutes: cooldownMinutes,
+    };
+    if (emails.length > 0) notify.emails = emails;
+    if (data.notifyWebhookUrl?.trim()) {
+      notify.webhook_url = data.notifyWebhookUrl.trim();
+    }
 
-        const threshold = toNumber(c.threshold);
-        if (threshold !== undefined) condition.threshold = threshold;
+    let extraFilter: Record<string, unknown> = {};
+    if (data.filterJson?.trim()) {
+      // Validated by the Zod schema; merge below so the condition filter wins.
+      extraFilter = JSON.parse(data.filterJson);
+    }
 
-        const windowSeconds = toNumber(c.windowSeconds);
-        if (windowSeconds !== undefined)
-          condition.windowSeconds = windowSeconds;
+    const conditionData = data.conditions[0];
+    const fieldMap: Record<string, string> = {
+      srcIp: "src_ip",
+      dstIp: "dst_ip",
+      user: "user_name",
+      status: "status_code",
+      eventType: "event_type",
+      severity: "severity_gte",
+    };
+    const condition: Record<string, unknown> = { type: conditionData.type };
+    const conditionValue = conditionData.value?.trim();
+    if (conditionValue) condition.value = conditionValue;
+    if (conditionData.type === "field_value" && conditionData.field) {
+      condition.field = fieldMap[conditionData.field] ?? conditionData.field;
+    }
+    if (conditionData.type === "repeated_failures") {
+      // Top-level behavior fields are the single source of truth; keep the
+      // stored condition in sync for older readers of ``conditions``.
+      condition.threshold = threshold;
+      condition.windowSeconds = windowMinutes * 60;
+      condition.groupBy = data.groupBy;
+    }
 
-        const groupBy =
-          c.groupBy === "srcIp"
-            ? "src_ip"
-            : c.groupBy === "user"
-              ? "user_name"
-              : c.groupBy;
-        if (groupBy) condition.groupBy = groupBy;
-
-        if (c.type === "field_value" && c.field) {
-          // Map frontend field names to backend column names so the evaluator
-          // can apply the filter correctly.
-          const fieldMap: Record<string, string> = {
-            srcIp: "src_ip",
-            dstIp: "dst_ip",
-            user: "user_name",
-            host: "host",
-            process: "process",
-            status: "status_code",
-            action: "action",
-            source: "source",
-          };
-          const frontendField: string = c.field;
-          condition.field = fieldMap[frontendField] ?? frontendField;
-        }
-        return condition;
+    const filter = {
+      ...extraFilter,
+      ...deriveConditionFilter({
+        type: conditionData.type,
+        value: conditionValue,
+        field: condition.field as string | undefined,
       }),
     };
-    createRule(cleanedData, { onSuccess: () => setOpen(false) });
+
+    createRule(
+      {
+        name: data.name,
+        description: data.description ?? "",
+        tenant: data.tenant || preferredTenant,
+        enabled: data.enabled,
+        severity: data.severity,
+        rule_type: data.ruleType,
+        group_by: data.groupBy,
+        threshold,
+        window_minutes: windowMinutes,
+        cooldown_minutes: cooldownMinutes,
+        notify,
+        filter,
+        conditions: [condition],
+      },
+      { onSuccess: () => setOpen(false) }
+    );
   }
 
   const condition = form.watch("conditions.0");
+  const watchedGroupBy = form.watch("groupBy");
+  const watchedThreshold = form.watch("threshold");
+  const watchedWindow = form.watch("windowMinutes");
+  const watchedCooldown = form.watch("cooldownMinutes");
+  const watchedEmails = form.watch("notifyEmails");
+  const watchedWebhook = form.watch("notifyWebhookUrl");
+
   const detectionPreview = (() => {
     const c = condition;
     if (!c?.type)
       return "Select a condition type to see the detection preview.";
 
+    const escapeHtml = (value: unknown) =>
+      String(value ?? "").replace(/[&<>"']/g, (char) => {
+        const entities: Record<string, string> = {
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#39;",
+        };
+        return entities[char];
+      });
+
+    let trigger = "";
     switch (c.type) {
       case "event_type":
-        return `Trigger an alert when an event of type <strong>${c.value || "[event type]"}</strong> is detected.`;
+        trigger = `an event of type <strong>${escapeHtml(c.value || "[event type]")}</strong> is detected`;
+        break;
       case "severity_min":
-        return `Trigger an alert when an event has severity <strong>≥ ${c.value || "[0-10]"}</strong>.`;
+        trigger = `an event has severity <strong>≥ ${escapeHtml(c.value || "[0-10]")}</strong>`;
+        break;
       case "field_value":
-        return `Trigger an alert when the field <strong>${c.field || "[field]"}</strong> equals <strong>${c.value || "[value]"}</strong>.`;
-      case "repeated_failures": {
-        const threshold = c.threshold || "1";
-        const windowSec = c.windowSeconds || "60";
-        const groupBy =
-          c.groupBy === "srcIp"
-            ? "source IP"
-            : c.groupBy === "user"
-              ? "user"
-              : "host";
-        return `Trigger an alert when <strong>${threshold}</strong> or more failed login events occur from the same <strong>${groupBy}</strong> within <strong>${windowSec}</strong> seconds.`;
-      }
+        trigger = `the field <strong>${escapeHtml(c.field || "[field]")}</strong> equals <strong>${escapeHtml(c.value || "[value]")}</strong>`;
+        break;
+      case "repeated_failures":
+        trigger = `failed login events are detected`;
+        break;
       default:
         return "Select a condition type to see the detection preview.";
     }
+
+    const groupLabels: Record<string, string> = {
+      src_ip: "source IP",
+      user_name: "user",
+      host: "host",
+    };
+    const groupLabel = groupLabels[watchedGroupBy] ?? watchedGroupBy;
+    const thresholdValue = watchedThreshold || "5";
+    const windowValue = watchedWindow || "5";
+    const cooldownValue = Number(watchedCooldown || 0);
+    const emails = (watchedEmails ?? "")
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+
+    const parts = [
+      `Trigger an alert when ${trigger}.`,
+      `Alert when <strong>${escapeHtml(thresholdValue)}</strong> or more matching events occur from the same <strong>${escapeHtml(groupLabel)}</strong> within <strong>${escapeHtml(windowValue)}</strong> minutes.`,
+    ];
+    if (cooldownValue > 0) {
+      parts.push(
+        `Do not re-alert for the same ${escapeHtml(groupLabel)} more than once every <strong>${escapeHtml(cooldownValue)}</strong> minutes.`
+      );
+    }
+    parts.push(
+      emails.length > 0
+        ? `Email recipients: <strong>${emails.map(escapeHtml).join(", ")}</strong>.`
+        : "Email falls back to the tenant alert recipients, then the rule creator."
+    );
+    if (watchedWebhook?.trim()) {
+      parts.push("A rule webhook is configured (URL hidden).");
+    }
+    return parts.join(" ");
   })();
 
   return (
@@ -665,98 +844,16 @@ export function AlertRuleForm({
                   )}
 
                   {conditionType === "repeated_failures" && (
-                    <div className="border-t border-border/50 pt-4 space-y-3">
-                      <FormField
-                        control={form.control}
-                        name={`conditions.${index}.groupBy`}
-                        render={({ field }) => (
-                          <FormItem>
-                            <FormLabel className="text-xs font-semibold text-ink-muted uppercase tracking-wider">
-                              Group by
-                            </FormLabel>
-                            <FormControl>
-                              <Select
-                                onValueChange={field.onChange}
-                                value={field.value ?? "srcIp"}
-                              >
-                                <SelectTrigger className="mt-2 h-10 w-full rounded-xl border-0 bg-surface-container px-3.5 text-left text-sm">
-                                  <SelectValue placeholder="Select grouping field" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {GROUP_BY_OPTIONS.map((opt) => (
-                                    <SelectItem
-                                      key={opt.value}
-                                      value={opt.value}
-                                    >
-                                      {opt.label}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            </FormControl>
-                            <FormDescription className="mt-1">
-                              Group events by this field to count occurrences.
-                            </FormDescription>
-                            <FormMessage />
-                          </FormItem>
-                        )}
-                      />
-                      <div className="grid grid-cols-2 gap-3">
-                        <FormField
-                          control={form.control}
-                          name={`conditions.${index}.threshold`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel className="text-xs font-semibold text-ink-muted uppercase tracking-wider">
-                                Count threshold
-                              </FormLabel>
-                              <FormControl>
-                                <Input
-                                  className="mt-2 h-10 rounded-xl border-0 bg-surface-container px-3.5 text-sm"
-                                  type="number"
-                                  min={1}
-                                  placeholder="3"
-                                  value={field.value ?? ""}
-                                  onChange={(e) =>
-                                    field.onChange(e.target.value)
-                                  }
-                                />
-                              </FormControl>
-                              <FormDescription className="mt-1 text-xs">
-                                Alert after this many matching events
-                              </FormDescription>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                        <FormField
-                          control={form.control}
-                          name={`conditions.${index}.windowSeconds`}
-                          render={({ field }) => (
-                            <FormItem>
-                              <FormLabel className="text-xs font-semibold text-ink-muted uppercase tracking-wider">
-                                Time window (s)
-                              </FormLabel>
-                              <FormControl>
-                                <Input
-                                  className="mt-2 h-10 rounded-xl border-0 bg-surface-container px-3.5 text-sm"
-                                  type="number"
-                                  min={1}
-                                  placeholder="60"
-                                  value={field.value ?? ""}
-                                  onChange={(e) =>
-                                    field.onChange(e.target.value)
-                                  }
-                                />
-                              </FormControl>
-                              <FormDescription className="mt-1 text-xs">
-                                Count events within this many seconds
-                              </FormDescription>
-                              <FormMessage />
-                            </FormItem>
-                          )}
-                        />
-                      </div>
+                    <div className="border-t border-border/50 pt-4">
+                      <p className="text-xs leading-relaxed text-ink-muted">
+                        This condition matches failed login events (outcome =
+                        failure, action = login). The count threshold, time
+                        window and grouping field are configured once in{" "}
+                        <span className="font-medium text-ink">
+                          Rule Behavior
+                        </span>{" "}
+                        below.
+                      </p>
                     </div>
                   )}
                 </div>
@@ -808,11 +905,279 @@ export function AlertRuleForm({
           />
         </section>
 
-        {/* Section D: Detection Preview */}
-        <section className="space-y-3">
+        {/* Section D: Rule Behavior */}
+        <section className="space-y-4">
           <div className="flex items-start gap-3 border-b border-border/70 pb-3">
             <div>
               <p className="app-eyebrow">D</p>
+              <h3 className="mt-1 text-sm font-semibold tracking-tight text-ink">
+                Rule Behavior
+              </h3>
+              <p className="mt-1 text-xs text-ink-muted">
+                How matching events are counted and how often the alert can
+                fire.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FormField
+              control={form.control}
+              name="ruleType"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Rule type</FormLabel>
+                  <FormControl>
+                    <Select
+                      onValueChange={field.onChange}
+                      value={field.value ?? "threshold"}
+                    >
+                      <SelectTrigger className="h-10 w-full rounded-xl border-0 bg-surface-container-low px-3.5 text-[13px] text-ink">
+                        <SelectValue placeholder="Select rule type" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {RULE_TYPE_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </FormControl>
+                  <FormDescription>
+                    Derived from the condition. Repeated failures matches failed
+                    logins; threshold counts any matching event.
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="groupBy"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Group by</FormLabel>
+                  <FormControl>
+                    <Select
+                      onValueChange={field.onChange}
+                      value={field.value ?? "src_ip"}
+                    >
+                      <SelectTrigger className="h-10 w-full rounded-xl border-0 bg-surface-container-low px-3.5 text-[13px] text-ink">
+                        <SelectValue placeholder="Select grouping field" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {GROUP_BY_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </FormControl>
+                  <FormDescription>
+                    Events are counted per distinct value of this field (for
+                    example one alert per source IP).
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="threshold"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Count threshold</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={10000}
+                      placeholder="5"
+                      value={field.value ?? ""}
+                      onChange={(e) => field.onChange(e.target.value)}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    Alert once this many matching events are seen for the same
+                    group value. Use 1 for a single-event detection.
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="windowMinutes"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Time window (minutes)</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={1440}
+                      placeholder="5"
+                      value={field.value ?? ""}
+                      onChange={(e) => field.onChange(e.target.value)}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    Only events inside this lookback window are counted.
+                    Range: 1-1440 minutes.
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
+            <FormField
+              control={form.control}
+              name="cooldownMinutes"
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>Cooldown (minutes)</FormLabel>
+                  <FormControl>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={43200}
+                      placeholder="15"
+                      value={field.value ?? ""}
+                      onChange={(e) => field.onChange(e.target.value)}
+                    />
+                  </FormControl>
+                  <FormDescription>
+                    Do not re-notify the same group within this period. Use 0 to
+                    notify on every evaluation. Range: 0-43200 minutes.
+                  </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+          </div>
+        </section>
+
+        {/* Section E: Notifications */}
+        <section className="space-y-4">
+          <div className="flex items-start gap-3 border-b border-border/70 pb-3">
+            <div>
+              <p className="app-eyebrow">E</p>
+              <h3 className="mt-1 text-sm font-semibold tracking-tight text-ink">
+                Notifications
+              </h3>
+              <p className="mt-1 text-xs text-ink-muted">
+                Optional rule-level targets. Leave blank to use the tenant
+                configuration.
+              </p>
+            </div>
+          </div>
+
+          <FormField
+            control={form.control}
+            name="notifyEmails"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Notify emails</FormLabel>
+                <FormControl>
+                  <Input
+                    placeholder="soc@example.com, on-call@example.com"
+                    value={field.value ?? ""}
+                    onChange={(e) => field.onChange(e.target.value)}
+                  />
+                </FormControl>
+                <FormDescription>
+                  Comma separated. Delivery order is rule emails, then the
+                  tenant alert recipients, then the rule creator.
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name="notifyWebhookUrl"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Rule webhook URL</FormLabel>
+                <FormControl>
+                  <Input
+                    type="url"
+                    autoComplete="off"
+                    placeholder="https://discord.com/api/webhooks/…"
+                    value={field.value ?? ""}
+                    onChange={(e) => field.onChange(e.target.value)}
+                  />
+                </FormControl>
+                <FormDescription>
+                  Optional per-rule Discord/webhook override. Leave blank to use
+                  the tenant or global webhook. The URL is never shown in the
+                  alert list or included in previews.
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </section>
+
+        {/* Section F: Advanced Filter */}
+        <section className="space-y-4">
+          <div className="flex items-start gap-3 border-b border-border/70 pb-3">
+            <div>
+              <p className="app-eyebrow">F</p>
+              <h3 className="mt-1 text-sm font-semibold tracking-tight text-ink">
+                Advanced Filter
+              </h3>
+              <p className="mt-1 text-xs text-ink-muted">
+                Optional extra evaluator filter keys, merged with the filter
+                derived from the condition.
+              </p>
+            </div>
+          </div>
+
+          <FormField
+            control={form.control}
+            name="filterJson"
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>Additional filter (JSON)</FormLabel>
+                <FormControl>
+                  <Textarea
+                    {...field}
+                    placeholder={'{\n  "source": "aws",\n  "user_name": "alice"\n}'}
+                    className="min-h-24 font-mono text-xs"
+                  />
+                </FormControl>
+                <FormDescription>
+                  Supported keys: outcome, action, source, event_type,
+                  severity_gte, src_ip, dst_ip, user_name, host, process,
+                  status_code. The condition filter always wins on conflicts.
+                </FormDescription>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+
+          <div className="rounded-xl border border-[#22262d] bg-surface-container-low p-3">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.12em] text-ink-muted">
+              Evaluator filter preview
+            </p>
+            <pre className="overflow-x-auto font-mono text-xs text-ink">
+              {JSON.stringify(deriveConditionFilter(condition), null, 2)}
+            </pre>
+          </div>
+        </section>
+
+        {/* Section G: Detection Preview */}
+        <section className="space-y-3">
+          <div className="flex items-start gap-3 border-b border-border/70 pb-3">
+            <div>
+              <p className="app-eyebrow">G</p>
               <h3 className="mt-1 text-sm font-semibold tracking-tight text-ink">
                 Detection Preview
               </h3>

@@ -158,6 +158,133 @@ def test_three_api_login_failures_create_an_alert(client, api_key):
     assert "(3 events in 5 min)" in (alert.get("description") or "")
 
 
+def test_rule_form_fields_persist_and_drive_evaluation(client, api_key):
+    """Every field the rule form renders round-trips and changes detection.
+
+    The form posts ``rule_type``, ``group_by``, ``threshold``,
+    ``window_minutes``, ``cooldown_minutes``, ``notify`` and ``filter`` at the
+    top level. This guards the contract the browser actually uses: those
+    values must persist on create and update, and the evaluator must honour
+    them instead of falling back to condition-level defaults.
+    """
+    login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    rule_name = f"regression-rule-form-{uuid.uuid4().hex[:8]}"
+    src_ip = _unique_ip()
+
+    created = client.post(
+        "/api/create-alertRule",
+        json={
+            "name": rule_name,
+            "tenant": "demoa",
+            "description": "Regression: all rule form fields",
+            "severity": "high",
+            "enabled": True,
+            "rule_type": "repeated_failures",
+            "group_by": "src_ip",
+            "threshold": 3,
+            "window_minutes": 5,
+            "cooldown_minutes": 15,
+            "notify": {
+                "emails": ["qa-rule-form@example.com"],
+                "cooldown_minutes": 15,
+            },
+            "filter": {"outcome": "failure", "action": "login"},
+            "conditions": [
+                {
+                    "type": "repeated_failures",
+                    "groupBy": "src_ip",
+                    "threshold": 3,
+                    "windowSeconds": 300,
+                }
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    rule_id = created.json()["createdRule"]["id"]
+
+    rules = client.get(
+        "/api/get-rules", params={"tenant": "demoa", "limit": 100}
+    ).json()["rules"]
+    rule = next(item for item in rules if item["id"] == rule_id)
+    assert rule["rule_type"] == "repeated_failures"
+    assert rule["group_by"] == "src_ip"
+    assert rule["threshold"] == 3
+    assert rule["window_minutes"] == 5
+    assert rule["cooldown_minutes"] == 15
+    assert rule["notify"]["emails"] == ["qa-rule-form@example.com"]
+    assert rule["filter"] == {"outcome": "failure", "action": "login"}
+
+    updated = client.put(
+        f"/api/update-rule/{rule_id}",
+        json={
+            "name": f"{rule_name} edited",
+            "severity": "medium",
+            "threshold": 2,
+            "window_minutes": 10,
+            "cooldown_minutes": 5,
+            "notify": {"emails": ["qa-edited@example.com"], "cooldown_minutes": 5},
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    updated_rule = updated.json()["rule"]
+    assert updated_rule["name"] == f"{rule_name} edited"
+    assert updated_rule["severity"] == "medium"
+    assert updated_rule["threshold"] == 2
+    assert updated_rule["window_minutes"] == 10
+    assert updated_rule["cooldown_minutes"] == 5
+    assert updated_rule["notify"]["emails"] == ["qa-edited@example.com"]
+
+    for index in range(2):
+        response = client.post(
+            "/api/ingest",
+            json={
+                "source": "ad",
+                "event_type": "ad_logon_failed",
+                "event_id": 4625,
+                "user": f"regression-form-{index}",
+                "ip": src_ip,
+                "status": "Failure",
+                "severity": 7,
+                "description": f"{rule_name} failure {index}",
+            },
+            headers=_headers(api_key),
+        )
+        assert response.status_code == 200, response.text
+
+    # The embedded worker evaluates on its own interval, so poll briefly
+    # instead of assuming evaluation happened inside the ingest call.
+    import time
+
+    deadline = time.time() + 10
+    matches = []
+    while time.time() < deadline:
+        alerts = client.get(
+            "/api/get-alerts", params={"tenant": "demoa", "limit": 100}
+        ).json()["alerts"]
+        matches = [
+            alert
+            for alert in alerts
+            if alert.get("title") == f"Alert: {rule_name} edited"
+        ]
+        if matches:
+            break
+        time.sleep(0.5)
+
+    assert matches, f"no alert for threshold=2; alerts={json.dumps(alerts)[:500]}"
+    stored_events = client.get(
+        "/api/events",
+        params={"tenant": "demoa", "src_ip": src_ip, "limit": 50},
+    ).json()["logs"]
+    matching_events = [
+        event
+        for event in stored_events
+        if event.get("action") == "login" and event.get("outcome") == "failure"
+    ]
+    assert len(matching_events) >= 2, stored_events
+    assert matches[0]["count"] == len(matching_events)
+    assert f"src_ip={src_ip}" in (matches[0].get("description") or "")
+
+
 def test_firewall_ingest_persists_the_common_schema(client, api_key):
     """Every field exposed by the firewall form reaches the stored row."""
     login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
