@@ -213,6 +213,7 @@ def test_rule_form_fields_persist_and_drive_evaluation(client, api_key):
     assert rule["cooldown_minutes"] == 15
     assert rule["notify"]["emails"] == ["qa-rule-form@example.com"]
     assert rule["filter"] == {"outcome": "failure", "action": "login"}
+    assert rule["created_by"] == ADMIN_EMAIL
 
     updated = client.put(
         f"/api/update-rule/{rule_id}",

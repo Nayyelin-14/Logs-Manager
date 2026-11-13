@@ -214,6 +214,17 @@ other recipient returns a provider rejection. Verify your domain to send to
 arbitrary recipient addresses. The free tier also has a daily/monthly
 message cap, so keep alert volume low.
 
+**Alert recipient order:** each alert email goes to the first configured
+source in this order:
+
+1. `notify.emails` on the rule (explicit targets set in the rule form),
+2. `tenants.alert_emails` for the tenant,
+3. `alert_rules.created_by` (the operator who created the rule).
+
+Only the first non-empty source is used, so a rule with explicit recipients
+never sprays the tenant list. The alert detail panel shows the masked target
+and the final delivery status for each channel.
+
 The key is never committed to Git and is never exposed to the frontend or
 logged. Webhook delivery continues to work independently of email.
 

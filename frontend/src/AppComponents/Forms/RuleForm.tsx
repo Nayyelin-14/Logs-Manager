@@ -1091,8 +1091,8 @@ export function AlertRuleForm({
                   />
                 </FormControl>
                 <FormDescription>
-                  Comma separated. Delivery order is rule emails, then the
-                  tenant alert recipients, then the rule creator.
+                  Comma separated. When this list is empty, delivery falls back
+                  to the tenant alert recipients, then to the rule creator.
                 </FormDescription>
                 <FormMessage />
               </FormItem>

@@ -1283,6 +1283,7 @@ def _rule_payload(rule: AlertRule) -> Dict[str, Any]:
         "window_minutes": rule.window_minutes,
         "cooldown_minutes": rule.cooldown_minutes,
         "notify": rule.notify or {},
+        "created_by": rule.created_by,
         "createdAt": rule.created_at.isoformat() if rule.created_at else None,
         "updatedAt": rule.updated_at.isoformat() if rule.updated_at else None,
     }

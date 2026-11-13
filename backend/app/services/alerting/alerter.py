@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.alert import (
     Alert,
+    AlertRule,
     AlertStatus,
     EmailNotification,
     EmailStatus,
@@ -163,6 +164,52 @@ def _finalize_entry(
         if int(entry.get("attempts", 0)) < int(entry.get("max_attempts", 5)):
             entry["next_retry_at"] = _next_retry_iso(int(entry.get("attempts", 0)))
     entry["processing_until"] = None
+
+
+def resolve_email_recipients(
+    notify: dict[str, Any] | None,
+    tenant_emails: Optional[list[str]],
+    creator_email: Optional[str],
+) -> list[str]:
+    """Resolve the email destinations using the documented precedence.
+
+    Explicit rule targets win, then the tenant's alert list, then the operator
+    who created the rule. Only the first non-empty source is used, which avoids
+    emailing an entire tenant when an operator set a specific recipient on the
+    rule. Whitespace is trimmed and duplicates are dropped case-insensitively.
+    """
+    raw_rule_targets = (notify or {}).get("emails")
+    if isinstance(raw_rule_targets, str):
+        raw_rule_targets = [raw_rule_targets]
+    if not raw_rule_targets:
+        single_target = (notify or {}).get("email")
+        raw_rule_targets = [single_target] if single_target else []
+
+    def _clean(values: Any) -> list[str]:
+        if not values:
+            return []
+        if isinstance(values, str):
+            values = values.split(",")
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for item in values:
+            for text in [piece.strip() for piece in str(item).split(",")]:
+                if not text:
+                    continue
+                key = text.lower()
+                if key in seen:
+                    continue
+                seen.add(key)
+                cleaned.append(text)
+        return cleaned
+
+    rule_recipients = _clean(raw_rule_targets)
+    tenant_recipients = _clean(tenant_emails)
+    if rule_recipients:
+        return rule_recipients
+    if tenant_recipients:
+        return tenant_recipients
+    return _clean([creator_email] if creator_email else [])
 
 
 def _mask_target(target: Optional[str]) -> str:
@@ -401,9 +448,25 @@ async def _deliver_notifications(
         entry["next_retry_at"] = None
 
     # --- Email delivery ---
-    email_recipients: list[str] = []
-    if tenant_row is not None:
-        email_recipients = list(tenant_row.alert_emails or [])
+    # Recipient precedence: explicit rule targets -> tenant alert list ->
+    # the operator who created the rule. The first non-empty source wins, so a
+    # rule with explicit recipients does not spray the whole tenant list.
+    tenant_recipients = list(
+        (tenant_row.alert_emails if tenant_row is not None else None) or []
+    )
+    creator_email: Optional[str] = None
+    if not (notify or {}).get("emails") and not (notify or {}).get("email") and not tenant_recipients:
+        try:
+            creator_result = await session.execute(
+                select(AlertRule.created_by).where(AlertRule.id == rule_id)
+            )
+            creator_email = creator_result.scalar_one_or_none()
+        except Exception:
+            logger.exception("failed to load creator for rule %s", rule_id)
+
+    email_recipients = resolve_email_recipients(
+        notify, tenant_recipients, creator_email
+    )
 
     if email_recipients:
         for email_recipient in email_recipients:
@@ -478,7 +541,11 @@ async def _deliver_notifications(
 
             attempts = email_result.get("attempts") or []
             last = attempts[-1] if attempts else {}
-            final_status = last.get("status") or "failed"
+            final_status = (
+                last.get("status")
+                or email_result.get("status")
+                or STATUS_FAILED
+            )
 
             entry = append_notification(
                 notifications, "email", attempts, email_recipient
@@ -486,8 +553,12 @@ async def _deliver_notifications(
             entry["max_attempts"] = MAX_DELIVERY_ATTEMPTS
             entry["next_retry_at"] = None
             entry["processing_until"] = None
-            entry["error"] = None
             _finalize_entry(entry, attempts, final_status)
+            # ``skipped`` / ``not_configured`` results carry no attempts, so
+            # surface the provider's reason instead of leaving the badge mute.
+            if email_result.get("error"):
+                entry["error"] = email_result["error"]
+                entry["last_error"] = email_result["error"]
 
             await _persist_email_notification(
                 session,

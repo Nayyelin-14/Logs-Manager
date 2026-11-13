@@ -268,7 +268,8 @@ See `docs/schema.md` for the full field table and per-source mappings.
 
 - Rules are stored data (not code): `alert_rules` with `filter` (jsonb),
   `group_by` (whitelist: src_ip, user_name, host), `threshold`,
-  `window_minutes`, `cooldown_minutes`, `notify` (jsonb: webhook_url, email).
+  `window_minutes`, `cooldown_minutes`, `notify` (jsonb: webhook_url, email),
+  and `created_by` (creator email, used as the last email-recipient fallback).
 - The worker runs `evaluate_all_rules()` every 30 seconds. Each rule executes
   ONE parameterized `GROUP BY ... HAVING count(*) >= threshold` query scoped to
   the rule's tenant and time window.

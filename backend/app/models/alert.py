@@ -30,6 +30,7 @@ class AlertRule(Base):
     window_minutes = Column(Integer, nullable=True, server_default='5')
     cooldown_minutes = Column(Integer, nullable=True, server_default='15')
     notify = Column(JSONB, nullable=True, server_default=sa.text("'{}'::jsonb"))
+    created_by = Column(String(255), nullable=True)
     created_at = Column("createdAt", DateTime(timezone=True), server_default="now()", nullable=False)
     updated_at = Column("updatedAt", DateTime(timezone=True), server_default="now()", onupdate=func.now(), nullable=False)
 

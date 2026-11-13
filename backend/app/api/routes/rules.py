@@ -35,6 +35,14 @@ def _rule_payload(rule: AlertRule) -> dict:
         "enabled": rule.enabled,
         "severity": rule.severity,
         "conditions": rule.conditions,
+        "rule_type": rule.rule_type,
+        "filter": rule.filter or {},
+        "group_by": rule.group_by,
+        "threshold": rule.threshold,
+        "window_minutes": rule.window_minutes,
+        "cooldown_minutes": rule.cooldown_minutes,
+        "notify": rule.notify or {},
+        "created_by": rule.created_by,
         "createdAt": rule.created_at.isoformat() if rule.created_at else None,
         "updatedAt": rule.updated_at.isoformat() if rule.updated_at else None,
     }
@@ -225,6 +233,7 @@ async def create_alert_rule(
         window_minutes=window_minutes,
         cooldown_minutes=cooldown_minutes,
         notify=rule.notify or {},
+        created_by=current_user.email,
     )
 
     session.add(new_rule)

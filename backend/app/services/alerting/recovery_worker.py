@@ -175,6 +175,8 @@ async def _recover_alert_notifications(
         )
 
         try:
+            provider_status: Optional[str] = None
+            provider_error: Optional[str] = None
             if channel == "webhook" and webhook_url:
                 from app.services.notifier import (
                     build_discord_payload,
@@ -329,17 +331,19 @@ async def _recover_alert_notifications(
                     text_body=text_body,
                 )
                 attempts = email_result.get("attempts") or []
+                provider_status = email_result.get("status")
+                provider_error = email_result.get("error")
             else:
                 # Not configured — skip.
                 _release_entry(entry)
                 continue
 
             last = attempts[-1] if attempts else {}
-            final_status = last.get("status") or "failed"
+            final_status = last.get("status") or provider_status or "failed"
             entry["attempts"] = int(entry.get("attempts", 0)) + len(attempts)
             entry["last_attempt_at"] = _now_iso()
-            entry["last_error"] = last.get("error")
-            entry["error"] = last.get("error")
+            entry["last_error"] = last.get("error") or provider_error
+            entry["error"] = entry["last_error"]
 
             if final_status == "sent":
                 entry["status"] = "sent"
