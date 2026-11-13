@@ -100,8 +100,14 @@ async def create_alert_rule(
     # Check for duplicate name within tenant scope (H-11).
     await _check_duplicate_name(session, stripped_name, tenant)
 
-    # Validate rule_type against evaluator-supported types (H-6).
-    rule_type = rule.rule_type or "threshold"
+    # Validate rule_type against evaluator-supported types (H-6). When the
+    # client omits it, derive it from the condition instead of always storing
+    # "threshold" for a repeated-failures rule.
+    rule_type = rule.rule_type or (
+        "repeated_failures"
+        if rule.conditions[0].type in ("repeated_failures", "threshold_count")
+        else "threshold"
+    )
     if rule_type not in VALID_RULE_TYPES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
