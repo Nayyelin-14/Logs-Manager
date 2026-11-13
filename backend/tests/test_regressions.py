@@ -17,11 +17,12 @@ from __future__ import annotations
 import itertools
 import json
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from conftest import (
     ADMIN_EMAIL,
     ADMIN_PASSWORD,
+    DEMOB_API_KEY,
     VIEWER_A_EMAIL,
     VIEWER_A_PASSWORD,
     VIEWER_B_EMAIL,
@@ -383,3 +384,134 @@ def test_viewer_cannot_read_another_tenant(client, api_key_demob):
     assert any(
         marker in json.dumps(row, default=str) for row in own.json()["logs"]
     ), own.text
+
+
+def test_dashboard_aggregates_and_filters_match_stored_events(client, api_key):
+    """Dashboard totals and top lists must describe the same rows as /events.
+
+    Builds a fresh, identifiable slice of activity (tenant, source, time range)
+    and checks every aggregate the dashboard renders against the event API,
+    which reads the stored rows directly. Also pins the admin tenant selector so
+    it does not collapse to the selected tenant.
+    """
+    login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    marker = uuid.uuid4().hex[:8]
+    user = f"dashboard-user-{marker}"
+    src_ip = _unique_ip()
+    event_type = f"p5s6_{marker}"
+    now = datetime.now(timezone.utc)
+    recent = (now - timedelta(minutes=2)).replace(microsecond=0).isoformat()
+    old = (now - timedelta(days=10)).replace(microsecond=0).isoformat()
+
+    def ingest(payload, key=api_key):
+        response = client.post("/api/ingest", json=payload, headers=_headers(key))
+        assert response.status_code == 200, response.text
+
+    for index in range(3):
+        ingest(
+            {
+                "source": "api",
+                "event_type": event_type,
+                "user": user,
+                "ip": src_ip,
+                "severity": 7,
+                "status": "Success",
+                "timestamp": recent,
+                "description": f"dashboard probe {marker} {index}",
+            }
+        )
+    ingest(
+        {
+            "source": "network",
+            "event_type": f"p5s6_old_{marker}",
+            "user": user,
+            "ip": _unique_ip(),
+            "severity": 2,
+            "timestamp": old,
+            "description": f"dashboard old probe {marker}",
+        }
+    )
+    ingest(
+        {
+            "source": "api",
+            "event_type": f"p5s6_demob_{marker}",
+            "user": f"dashboard-demob-{marker}",
+            "severity": 4,
+            "timestamp": recent,
+        },
+        key=DEMOB_API_KEY,
+    )
+
+    window_from = (now - timedelta(days=7)).isoformat()
+    window_to = (now + timedelta(minutes=5)).isoformat()
+
+    def event_total(**params):
+        response = client.get(
+            "/api/events",
+            params={
+                "limit": 1,
+                "from": window_from,
+                "to": window_to,
+                **params,
+            },
+        )
+        assert response.status_code == 200, response.text
+        return response.json()["total"]
+
+    demoa = client.get(
+        "/api/dashboard", params={"tenant": "demoa", "range": "7d"}
+    ).json()
+    assert demoa["totalEvents"] == event_total(tenant="demoa")
+    assert (
+        sum(item["_count"]["id"] for item in demoa["eventsBySource"])
+        == demoa["totalEvents"]
+    )
+
+    ip_entry = next(item for item in demoa["topIPs"] if item["ip"] == src_ip)
+    assert ip_entry["count"] == 3
+    assert event_total(tenant="demoa", src_ip=src_ip) == 3
+    assert any(
+        item["user"] == user and item["count"] == 3
+        for item in demoa["topUsers"]
+    )
+    assert any(
+        item["type"] == event_type and item["count"] == 3
+        for item in demoa["topEventTypes"]
+    )
+
+    api_only = client.get(
+        "/api/dashboard",
+        params={"tenant": "demoa", "range": "7d", "source": "api"},
+    ).json()
+    assert api_only["totalEvents"] == event_total(tenant="demoa", source="api")
+    assert (
+        sum(item["_count"]["id"] for item in api_only["eventsBySource"])
+        == api_only["totalEvents"]
+    )
+    assert all(item["source"] == "api" for item in api_only["sources"])
+
+    demob = client.get(
+        "/api/dashboard", params={"tenant": "demob", "range": "7d"}
+    ).json()
+    assert demob["totalEvents"] == event_total(tenant="demob")
+    assert demob["totalEvents"] >= 1
+
+    all_tenants = client.get("/api/dashboard", params={"range": "7d"}).json()
+    assert all_tenants["totalEvents"] == event_total()
+    assert all_tenants["totalEvents"] >= demoa["totalEvents"] + demob["totalEvents"]
+
+    month = client.get("/api/dashboard", params={"range": "30d"}).json()
+    assert month["totalEvents"] == all_tenants["totalEvents"] + 1
+
+    # Regression: selecting a tenant used to leave only that tenant in the
+    # scope selector, so an admin could not jump directly to another tenant.
+    assert {"demoa", "demob"}.issubset(
+        {item["tenant"] for item in demoa["tenants"]}
+    )
+    assert isinstance(demoa["rulesCreated"], int)
+
+    # A tenant-bound viewer never receives the platform-wide tenant list.
+    login(client, VIEWER_A_EMAIL, VIEWER_A_PASSWORD)
+    viewer = client.get("/api/dashboard", params={"tenant": "demoa", "range": "7d"})
+    assert viewer.status_code == 200, viewer.text
+    assert [item["tenant"] for item in viewer.json()["tenants"]] == ["demoa"]

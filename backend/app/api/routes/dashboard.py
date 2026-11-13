@@ -8,7 +8,7 @@ from typing import Optional, List, Dict, Any
 from app.core.database import get_session
 from app.core.dependencies import get_current_user, get_effective_tenant
 from app.core.security import TokenPayload
-from app.core.tenancy import resolve_read_tenant
+from app.core.tenancy import is_platform_admin, resolve_read_tenant
 from app.api.routes.search import VALID_SOURCES
 from app.models.events import Event
 from app.models.alert import Alert, AlertRule
@@ -204,17 +204,25 @@ async def get_dashboard_stats(
         .group_by(AlertRule.enabled)
     )
 
-    if tenant:
-        tenant_rows = [(tenant,)]
-    else:
-        # Platform admins can switch between every provisioned tenant, even one
-        # with no events in the selected window.
+    rules_created = await session.execute(
+        select(func.count())
+        .select_from(AlertRule)
+        .where(AlertRule.created_at.between(start_date, end_date))
+        .where(AlertRule.tenant == tenant if tenant else True)
+    )
+
+    if is_platform_admin(current_user):
+        # Always expose the full tenant list so the scope selector does not
+        # collapse to the currently selected tenant. A tenant-bound account
+        # only ever sees its own tenant and never learns other tenant names.
         tenant_result = await session.execute(
             select(Tenant.name)
             .where(Tenant.is_active == True)  # noqa: E712
             .order_by(Tenant.name)
         )
         tenant_rows = [(row[0],) for row in tenant_result if row[0]]
+    else:
+        tenant_rows = [(tenant,)] if tenant else []
 
     return {
         "totalEvents": total_events.scalar() or 0,
@@ -266,6 +274,7 @@ async def get_dashboard_stats(
         "alertCountsByStatus": [{"status": row[0], "count": row[1]} for row in alert_counts_by_status],
         "alertCountsBySeverity": [{"severity": row[0], "count": row[1]} for row in alert_counts_by_severity],
         "ruleCountsByEnabled": [{"enabled": row[0], "count": row[1]} for row in rule_counts],
+        "rulesCreated": rules_created.scalar() or 0,
         "tenants": [{"tenant": t[0]} for t in tenant_rows],
         "bucket": bucket_unit,
         "range": range,

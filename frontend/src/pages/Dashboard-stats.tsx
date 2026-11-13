@@ -11,7 +11,7 @@ import { Panel } from "../components/ui/panel";
 import { LogsInfiniteQueryWithFilters, useDashboardStats } from "../api/query";
 import { useUserStore } from "../store/userStore";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
-import type { DashboardStats } from "../types/types";
+import type { DashboardStats, SecurityEventFilters } from "../types/types";
 
 const rangeLabel = (range: string) =>
   range === "1d" ? "Last 24 hours"
@@ -240,8 +240,26 @@ const DashboardStatsPage = () => {
   const [source, setSource] = useState("all");
   const userId = user?.role === "VIEWER" ? String(user.id) : undefined;
   const { data, isLoading, isError, refetch, isFetching, dataUpdatedAt } = useQuery(useDashboardStats(tenant, range, userId, source));
-  const createdRules = data?.alertsRuleByDay?.reduce((sum, item) => sum + item._count.id, 0) ?? 0;
-  const recentLogsQuery = useInfiniteQuery(LogsInfiniteQueryWithFilters({ date: "", search: "", severity: null, eventType: null, source: null, tenant: null, user: null, srcIp: null }));
+  const createdRules = data?.rulesCreated ?? 0;
+
+  // The "recent events" table is part of the scoped dashboard, so it must use
+  // the same tenant, source and time window as the aggregates. Memoize the
+  // window so the query key does not change on every render.
+  const recentFrom = useMemo(() => {
+    const days = range === "1d" ? 1 : range === "3d" ? 3 : range === "30d" ? 30 : 7;
+    return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  }, [range]);
+  const recentFilters = useMemo<SecurityEventFilters>(() => ({
+    date: `${recentFrom} to ${new Date().toISOString()}`,
+    search: "",
+    severity: null,
+    eventType: null,
+    source: source === "all" ? null : source,
+    tenant: tenant === "all" ? null : tenant,
+    user: null,
+    srcIp: null,
+  }), [recentFrom, source, tenant]);
+  const recentLogsQuery = useInfiniteQuery(LogsInfiniteQueryWithFilters(recentFilters));
   const recentLogs = recentLogsQuery.data?.pages.flatMap((page) => page.logs).slice(0, 4) ?? [];
 
   if (isLoading) return <DashboardSkeleton />;

@@ -57,6 +57,7 @@ export interface DashboardStats {
   alertCountsByStatus: { status: string; count: number }[];
   alertCountsBySeverity: { severity: string; count: number }[];
   ruleCountsByEnabled: { enabled: boolean; count: number }[];
+  rulesCreated?: number;
   sources: SourceData[];
   recentAlert: AlertTableProps[];
   bucket?: "hour" | "day";
