@@ -136,7 +136,7 @@ uses this endpoint because Render/Vercel do not expose raw Syslog ports.
 | Aspect | Contract |
 |--------|---------|
 | **Method** | POST |
-| **Path** | `/api/ingest/syslog` |
+| **Path** | `/api/ingest/syslog` (alias: `/api/ingest/relay`) |
 | **Auth** | API Key (`X-API-Key`) only; JWT cookies are not accepted |
 | **Content-Type** | `text/plain` (newline-delimited syslog) or `application/json` |
 | **JSON Body** | `{ "lines": ["<syslog line>", "..."], "tenant": "optional" }` |
@@ -167,6 +167,11 @@ curl -X POST https://<project>.vercel.app/api/ingest/syslog \
 
 Traditional devices that only speak Syslog can use the local Vector or rsyslog
 forwarder in `samples/forwarder/` to post their messages to this endpoint.
+
+`POST /api/ingest/relay` is an alias of `/api/ingest/syslog`. It shares the
+same API-key auth, parser, `transport=http-syslog` tag, response shape and
+limits, and is the path used by the Render HTTPS relay. It is hidden from the
+OpenAPI schema to keep one documented HTTPS syslog entry point.
 
 ---
 

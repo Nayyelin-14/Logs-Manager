@@ -639,6 +639,12 @@ async def _read_limited_body(request: Request, max_bytes: int) -> bytes:
 
 
 @router.post(
+    "/ingest/relay",
+    response_model=SyslogIngestResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    include_in_schema=False,
+)
+@router.post(
     "/ingest/syslog",
     response_model=SyslogIngestResponse,
     status_code=status.HTTP_202_ACCEPTED,

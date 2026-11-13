@@ -515,3 +515,40 @@ def test_dashboard_aggregates_and_filters_match_stored_events(client, api_key):
     viewer = client.get("/api/dashboard", params={"tenant": "demoa", "range": "7d"})
     assert viewer.status_code == 200, viewer.text
     assert [item["tenant"] for item in viewer.json()["tenants"]] == ["demoa"]
+
+
+def test_https_syslog_relay_alias_ingests_and_tags_lines(client, api_key):
+    """The Render-facing relay path must behave exactly like /ingest/syslog."""
+    marker = f"relay-{uuid.uuid4().hex[:8]}"
+    src_ip = _unique_ip()
+    # Ingestion is machine-authenticated, but reading the stored rows back needs
+    # an operator session; log in before querying /api/events.
+    login(client, ADMIN_EMAIL, ADMIN_PASSWORD)
+    for path in ("/api/ingest/syslog", "/api/ingest/relay"):
+        line = (
+            f"<134>Nov 13 07:10:00 fw-relay {marker} "
+            f"vendor=Fortinet product=FortiGate action=DENY src={src_ip} "
+            f"dst=8.8.8.8 spt=44444 dpt=53 proto=UDP "
+            f'msg="relay probe {marker} {path}" event=traffic'
+        )
+        response = client.post(
+            path,
+            content=line,
+            headers={
+                API_KEY_HEADER: api_key,
+                "Content-Type": "text/plain",
+            },
+        )
+        assert response.status_code == 202, response.text
+        assert response.json()["accepted"] == 1
+
+    events = client.get(
+        "/api/events", params={"tenant": "demoa", "src_ip": src_ip, "limit": 10}
+    ).json()["logs"]
+    assert len(events) == 2, events
+    for event in events:
+        assert event["tenant"] == "demoa"
+        assert event["source"] == "firewall"
+        assert event["srcIp"] == src_ip
+        assert "transport=http-syslog" in (event.get("tags") or [])
+        assert marker in (event.get("description") or "")
