@@ -867,6 +867,7 @@ async def list_alerts(
 @router.post("/alerts/test-notification", response_model=dict)
 async def send_test_notification(
     payload: "TestNotificationRequest",
+    session: AsyncSession = Depends(get_session),
     current_user: TokenPayload = Depends(require_admin),
 ):
     """Send a one-off email or webhook using the production delivery path.
