@@ -103,7 +103,14 @@ MONTHS: Dict[str, int] = {
     "Jul": 6, "Aug": 7, "Sep": 8, "Oct": 9, "Nov": 10, "Dec": 11,
 }
 
-KEY_VALUE_PATTERN = re.compile(r'(?:^|\s)([A-Za-z_][\w.-]*)=(?:"([^"]*)"|\'([^\']*)\'|(\S+))')
+KEY_VALUE_KEY = r"[A-Za-z_][\w.-]*"
+# An unquoted msg may contain whitespace. Other unquoted fields are tokens.
+KEY_VALUE_PATTERN = re.compile(
+    rf"""(?:^|\s)(?P<key>(?P<message_key>msg)(?==)|{KEY_VALUE_KEY})="""
+    rf"""(?:"(?P<double>[^"]*)"|'(?P<single>[^']*)'|"""
+    rf"""(?P<unquoted>(?(message_key).*?(?=\s{KEY_VALUE_KEY}=|\Z)|\S+)))""",
+    re.DOTALL,
+)
 
 
 def parse_syslog_message(input_str: str) -> Optional[Dict[str, Any]]:
@@ -155,7 +162,7 @@ def parse_syslog_message(input_str: str) -> Optional[Dict[str, Any]]:
         "message": original,
     }
 
-    if not fields.get("msg"):
+    if "msg" not in fields:
         parsed["msg"] = message
 
     return parsed
@@ -164,8 +171,10 @@ def parse_syslog_message(input_str: str) -> Optional[Dict[str, Any]]:
 def parse_key_values(message: str) -> Dict[str, str]:
     fields: Dict[str, str] = {}
     for match in KEY_VALUE_PATTERN.finditer(message):
-        value = match.group(2) or match.group(3) or match.group(4) or ""
-        fields[match.group(1)] = value
+        value = match.group("double") or match.group("single") or (
+            match.group("unquoted") or ""
+        ).rstrip()
+        fields[match.group("key")] = value
     return fields
 
 
