@@ -80,21 +80,18 @@ export const fetchDashboardStats = async (
   range?: string,
   source?: string
 ): Promise<DashboardStats> => {
-  const dashboardParams = new URLSearchParams();
-  if (tenant) dashboardParams.append("tenant", tenant);
-  if (range) dashboardParams.append("range", range);
-  if (source && source !== "all") dashboardParams.append("source", source);
-
-  const summaryParams = new URLSearchParams();
-  if (tenant) summaryParams.append("tenant", tenant);
-  if (source && source !== "all") summaryParams.append("source", source);
+  const params = new URLSearchParams();
+  if (tenant) params.append("tenant", tenant);
+  if (range) params.append("range", range);
+  if (source && source !== "all") params.append("source", source);
+  const query = params.toString();
 
   // `/dashboard` carries the full aggregate contract; `/stats/summary` supplies
   // the workspace totals (failed logins, open alerts, active sources) that the
   // dashboard header and analytics page share.
   const [dashboardResponse, summaryResponse] = await Promise.all([
-    API.get(`/dashboard?${dashboardParams.toString()}`),
-    API.get(`/stats/summary?${summaryParams.toString()}`),
+    API.get(`/dashboard?${query}`),
+    API.get(`/stats/summary?${query}`),
   ]);
 
   const data = dashboardResponse.data ?? {};

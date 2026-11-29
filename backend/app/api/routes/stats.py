@@ -121,12 +121,14 @@ async def stats_timeline(
 async def stats_summary(
     tenant: Optional[str] = Query(None),
     source: Optional[str] = Query(None),
+    range: str = Query("7d"),
     current_user: TokenPayload = Depends(get_current_user),
     session=Depends(get_session),
 ):
     effective_tenant = _tenant_scope(current_user, tenant)
     source = _validate_source(source)
-    start, end = _parse_range(None, None)
+    end = datetime.now(timezone.utc)
+    start = end - timedelta(days=stats_service.dashboard_range_days(range))
     data = await stats_service.query_stats_summary(
         session, start, end, effective_tenant, source
     )

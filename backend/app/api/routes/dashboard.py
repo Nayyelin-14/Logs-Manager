@@ -13,6 +13,7 @@ from app.api.routes.search import VALID_SOURCES
 from app.models.events import Event
 from app.models.alert import Alert, AlertRule
 from app.models.tenant import Tenant
+from app.services.stats_service import dashboard_range_days
 
 router = APIRouter()
 
@@ -69,7 +70,7 @@ async def get_dashboard_stats(
 
     source = _validate_source(source)
     tenant = resolve_read_tenant(current_user, tenant)
-    range_days = {"1d": 1, "3d": 3, "7d": 7, "30d": 30}.get(range, 7)
+    range_days = dashboard_range_days(range)
 
     end_date = datetime.now(timezone.utc)
     start_date = end_date - timedelta(days=range_days)
