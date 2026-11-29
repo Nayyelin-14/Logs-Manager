@@ -128,8 +128,8 @@ docker compose -p lms_local -f docker-compose.yml up -d --build
 # Check container status
 docker compose -p lms_local -f docker-compose.yml ps
 
-# Check API health
-curl -sk https://localhost/healthz
+# Check that the API can reach PostgreSQL and Redis
+curl -kf https://localhost/ready
 
 # Or HTTP redirect to check Caddy
 curl -sI http://localhost:80/
@@ -191,9 +191,9 @@ After startup:
  # cookie-authenticated requests from the UI pass the CSRF origin check. If you
  # override HTTP_PORT/HTTPS_PORT (or serve the UI on a non-default host/port),
  # add that origin, for example:
- #   CORS_ORIGINS='["http://localhost:5173", "http://localhost:8081", "https://localhost:8443"]'
+ #   CORS_ORIGINS='["http://localhost:5173", "http://localhost:8081", "https://localhost", "https://localhost:8443"]'
  # Keep this list explicit; do not wildcard it -- CSRF stays strict.
- CORS_ORIGINS='["http://localhost:5173", "http://localhost:8081"]'
+ CORS_ORIGINS='["http://localhost:5173", "http://localhost:8081", "https://localhost"]'
 
  # Syslog (solely handled by the dedicated ingest container)
  SYSLOG_ENABLED=true
@@ -296,15 +296,15 @@ docker compose -p lms_local -f docker-compose.yml logs --tail=100
 
 ## Retention Demo
 
-The 7-day retention policy can be demonstrated without touching seed data:
+Preview how many events the configured retention policy would delete:
 
 ```bash
-make demo-retention
+docker compose -p lms_local -f docker-compose.yml exec -T backend \
+  python -m app.services.retention --dry-run
 ```
 
-This inserts an 8-day-old event (purged) and a 6-day-old event (kept) into a
-dedicated `retention_test` tenant, runs the retention purge, and prints
-before/after counts.
+This counts events older than `RETENTION_DAYS` (seven days by default), using
+their ingestion timestamps. The dry run makes no database changes.
 
 ## Data Persistence
 
