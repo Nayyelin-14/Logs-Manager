@@ -17,6 +17,7 @@ const LogsPage = lazy(() => import("./pages/LogsPage"));
 const AlertsPage = lazy(() => import("./pages/AlertsPage"));
 const RulesPage = lazy(() => import("./pages/RulesPage"));
 const UsersPage = lazy(() => import("./pages/UsersPage"));
+const PrivacyPolicyPage = lazy(() => import("./pages/PrivacyPolicy"));
 
 // eslint-disable-next-line react-refresh/only-export-components
 const SuspenseFallback = () => (
@@ -72,6 +73,14 @@ const router = createBrowserRouter([
           </Suspense>
         ),
         action: loginAction,
+      },
+      {
+        path: "/privacy-policy",
+        element: (
+          <Suspense fallback={<SuspenseFallback />}>
+            <PrivacyPolicyPage />
+          </Suspense>
+        ),
       },
       {
         path: "/logout",
