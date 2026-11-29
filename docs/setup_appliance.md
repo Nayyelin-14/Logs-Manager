@@ -134,6 +134,24 @@ curl -kf https://localhost/ready
 # Or HTTP redirect to check Caddy
 curl -sI http://localhost:80/
 ```
+
+### Upgrade an existing appliance database
+
+Startup bootstraps a fresh database. It does not upgrade an existing database
+that already records an Alembic revision. Back up PostgreSQL before upgrading.
+Use the release checkout that contains the migration files, then run:
+
+```bash
+docker compose -p lms_local -f docker-compose.yml stop backend worker ingest
+docker compose -p lms_local -f docker-compose.yml build
+docker compose -p lms_local -f docker-compose.yml up -d --wait db redis
+docker compose -p lms_local -f docker-compose.yml run --rm --no-deps backend python -m alembic upgrade head
+docker compose -p lms_local -f docker-compose.yml run --rm --no-deps backend python -m alembic current
+docker compose -p lms_local -f docker-compose.yml up -d
+curl -kf https://localhost/ready
+```
+
+Check that `alembic current` reports `(head)` before restarting the app.
  
  ## Seed Demo Data
   

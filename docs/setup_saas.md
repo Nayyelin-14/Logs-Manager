@@ -128,16 +128,15 @@ postgresql+asyncpg://neondb_owner:<password>@ep-xxxx-pooler.<region>.aws.neon.te
 The app removes `channel_binding` before handing the URL to `asyncpg` and turns
 `sslmode=require` into an SSL context. Do not remove `sslmode=require`.
 
-If you create a fresh Neon project instead of reusing the existing one, run the
-migrations once from your laptop:
+Before deploying to a new or existing Neon database, follow the migration
+procedure in [section 14](#14-migrations-on-first-boot-and-upgrade). Prepare
+the local Alembic environment once:
 
 ```bash
 cd backend
 python3 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt
-export DATABASE_URL='postgresql+asyncpg://...'
-alembic upgrade head
 ```
 
 ## 2. Upstash Redis
@@ -633,20 +632,47 @@ COOKIE_SAME_SITE=none  # Requires HTTPS
 CORS_ORIGINS='["https://<your-custom-domain>"]'
 ```
 
-## 14. Migrations on first boot
+## 14. Migrations on first boot and upgrade
 
-The backend runs `alembic upgrade head` on startup if the `alembic_version`
-table is missing. This works for fresh Neon databases.
+Render builds the image from `backend/Dockerfile`. The image starts
+`sh wait-for-db.sh`, which waits for PostgreSQL and launches FastAPI with
+Uvicorn. For a fresh database, FastAPI startup runs `alembic upgrade head`
+when required tables are missing. An existing schema with a recorded
+revision is not automatically upgraded. This includes the password
+`NOT NULL` migration.
 
-If migrations fail (e.g., network issue during first deploy), run them manually:
+From the release checkout, use the venv prepared in section 1. Enter the
+connection URL for the same Neon branch and database that Render uses. Back
+up the database before running the upgrade. The generated JWT values below
+satisfy local settings validation for Alembic and are used only inside this
+shell.
 
 ```bash
-cd backend
-. .venv/bin/activate
-DATABASE_URL='postgresql+asyncpg://...' alembic upgrade head
+(
+  set -e
+  cd backend
+  read -rsp 'Neon DATABASE_URL (postgresql+asyncpg://…): ' DATABASE_URL
+  printf '\n'
+  export DATABASE_URL
+  export ACCESS_TOKEN_SECRET="$(openssl rand -hex 32)"
+  export REFRESH_TOKEN_SECRET="$(openssl rand -hex 32)"
+  .venv/bin/python -m alembic current
+  .venv/bin/python -m alembic upgrade head
+  .venv/bin/python -m alembic current
+)
 ```
 
-Then restart the Render service.
+Verify that the second `current` reports `(head)`. For the password upgrade,
+this read-only query should return `NO` in the target database:
+
+```sql
+SELECT is_nullable
+FROM information_schema.columns
+WHERE table_schema = 'public' AND table_name = 'User' AND column_name = 'password';
+```
+
+Deploy the release to Render. Compare the `git_sha` returned by
+`curl -fsS https://nayyelin-logs-api.onrender.com/version` with the release commit.
 
 ## 15. Teardown
 
