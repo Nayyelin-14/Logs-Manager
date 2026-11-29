@@ -2,6 +2,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { adminApi } from "../api";
+import { apiErrorMessage } from "../api/errorMessage";
 
 type IngestResponse = {
   success: boolean;
@@ -60,7 +61,7 @@ export function useAppMutation<
       }
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || errorMessage);
+      toast.error(apiErrorMessage(err?.response?.data, errorMessage));
     },
   });
 
