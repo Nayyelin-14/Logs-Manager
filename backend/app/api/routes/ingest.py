@@ -821,7 +821,10 @@ async def list_alerts(
 
     query = query.order_by(desc(Alert.triggered_at), desc(Alert.id)).limit(limit + 1)
     if cursor:
-        cursor_alert = await session.get(Alert, cursor)
+        cursor_query = select(Alert).where(Alert.id == cursor)
+        if effective_tenant:
+            cursor_query = cursor_query.where(Alert.tenant == effective_tenant)
+        cursor_alert = (await session.execute(cursor_query)).scalar_one_or_none()
         if cursor_alert is None:
             return {"alerts": [], "hasNextPage": False, "newCursor": None}
         query = query.where(
@@ -1363,7 +1366,10 @@ async def list_alert_rules(
 
     query = query.order_by(desc(AlertRule.created_at), desc(AlertRule.id)).limit(limit + 1)
     if cursor:
-        cursor_rule = await session.get(AlertRule, cursor)
+        cursor_query = select(AlertRule).where(AlertRule.id == cursor)
+        if effective_tenant:
+            cursor_query = cursor_query.where(AlertRule.tenant == effective_tenant)
+        cursor_rule = (await session.execute(cursor_query)).scalar_one_or_none()
         if cursor_rule is None:
             return {"rules": [], "hasNextPage": False, "newCursor": None}
         query = query.where(
