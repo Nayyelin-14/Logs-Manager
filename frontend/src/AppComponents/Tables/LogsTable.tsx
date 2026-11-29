@@ -43,6 +43,7 @@ import { useAppMutation } from "../../hooks/useMutationApi";
 import { useUserStore } from "../../store/userStore";
 import { TableEmptyState, TableLoading } from "./shared/TableControls";
 import { DeleteConfirmDialog } from "./shared/DeleteConfirmDialog";
+import { localCalendarDate } from "../../lib/calendarDate";
 import { DateFilterPopover } from "./shared/DateFilterPopover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Source, type LogTypes } from "../../types/types";
@@ -308,7 +309,7 @@ const AllLogsTable = ({ tenant, range }: { tenant: string; range?: string }) => 
               onOpenChange={setDateOpen}
               onSelect={(date) => {
                 setSelectedDate(date);
-                handleFilterChange("date", date.toISOString().slice(0, 10));
+                handleFilterChange("date", localCalendarDate(date));
               }}
               buttonClassName="h-10 rounded-xl border border-border bg-surface-container-low px-3.5 text-xs text-ink hover:bg-surface-container"
             />
