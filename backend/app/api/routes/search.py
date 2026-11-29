@@ -188,6 +188,10 @@ class LogFilters(BaseModel):
     cursor: Optional[str] = None
     sort_by: str = "ts"
     sort_order: str = "desc"
+    # event_id filter for linking alerts to events (single ID)
+    event_id: Optional[str] = None
+    # event_ids filter for linking alerts to events (multiple IDs)
+    event_ids: Optional[List[str]] = None
 
 
 class PaginatedLogsResponse(BaseModel):
@@ -205,9 +209,17 @@ async def search_logs(
         alias="from",
         description="Inclusive start of the time window (ISO-8601).",
     ),
+    event_id: Optional[str] = Query(None, description="Single event ID filter"),
+    event_ids: Optional[List[str]] = Query(None, description="Multiple event IDs filter"),
     session: AsyncSession = Depends(get_session),
     current_user: "TokenPayload" = Depends(get_current_user),
 ):
+    # Override Pydantic model values with explicit Query parameters for event_id/event_ids
+    # This ensures proper FastAPI list parameter handling
+    if event_id:
+        filters.event_id = event_id
+    if event_ids:
+        filters.event_ids = event_ids
     requested_tenant = (filters.tenant or "").strip()
     tenant = _effective_tenant(current_user, requested_tenant)
 
@@ -300,6 +312,12 @@ async def search_logs(
                 Event.rule_name.ilike(search_term),
             )
         )
+
+    # Event ID filter: single ID or multiple IDs
+    if filters.event_id:
+        conditions.append(Event.id == filters.event_id)
+    elif filters.event_ids:
+        conditions.append(Event.id.in_(filters.event_ids))
 
     sort_by = filters.sort_by if filters.sort_by in SORTABLE_FIELDS else "ts"
     sort_column = getattr(Event, sort_by, Event.ts)

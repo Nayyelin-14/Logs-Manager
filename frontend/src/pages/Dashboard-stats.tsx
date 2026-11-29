@@ -11,6 +11,7 @@ import { Panel } from "../components/ui/panel";
 import { LogsInfiniteQueryWithFilters, useDashboardStats } from "../api/query";
 import { useUserStore } from "../store/userStore";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
+import { buildDashboardTimeline } from "../lib/dashboardTimeline";
 import type { DashboardStats, SecurityEventFilters } from "../types/types";
 
 const rangeLabel = (range: string) =>
@@ -37,59 +38,13 @@ const relativeTime = (value?: string | null) => {
   if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
   return `${Math.floor(seconds / 86400)}d ago`;
 };
-const pad = (value: number) => String(value).padStart(2, "0");
-const dayKey = (date: Date) =>
-  `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}`;
-const hourKey = (date: Date) =>
-  `${dayKey(date)}T${pad(date.getUTCHours())}:00`;
-
 function EventPulse({ data, range }: { data: DashboardStats; range: string }) {
-  const hourly = (data.bucket ?? (range === "1d" ? "hour" : "day")) === "hour";
-  const points = useMemo(() => {
-    if (hourly) {
-      // Last 24 UTC hours, aligned with the API's hour buckets.
-      const end = new Date();
-      end.setUTCMinutes(0, 0, 0);
-      const index = new Map<string, { date: string; events: number; alerts: number }>();
-      for (let offset = 23; offset >= 0; offset--) {
-        const date = new Date(end);
-        date.setUTCHours(date.getUTCHours() - offset);
-        const key = hourKey(date);
-        index.set(key, { date: key, events: 0, alerts: 0 });
-      }
-      for (const event of data.eventsBySource ?? []) {
-        const point = index.get(hourKey(new Date(event.timestamp)));
-        if (point) point.events += event._count.id;
-      }
-      for (const alert of data.alertsByDay ?? []) {
-        const point = index.get(hourKey(new Date(alert.triggeredAt)));
-        if (point) point.alerts += alert._count.id;
-      }
-      return [...index.values()];
-    }
-
-    const dayCount = range === "3d" ? 3 : range === "30d" ? 30 : 7;
-    const end = new Date();
-    end.setUTCHours(0, 0, 0, 0);
-    const indexByDay = new Map<string, { date: string; events: number; alerts: number }>();
-    for (let offset = dayCount - 1; offset >= 0; offset--) {
-      const date = new Date(end);
-      date.setUTCDate(date.getUTCDate() - offset);
-      const key = dayKey(date);
-      indexByDay.set(key, { date: key, events: 0, alerts: 0 });
-    }
-    for (const event of data.eventsBySource ?? []) {
-      const key = dayKey(new Date(event.timestamp));
-      const point = indexByDay.get(key);
-      if (point) point.events += event._count.id;
-    }
-    for (const alert of data.alertsByDay ?? []) {
-      const key = dayKey(new Date(alert.triggeredAt));
-      const point = indexByDay.get(key);
-      if (point) point.alerts += alert._count.id;
-    }
-    return [...indexByDay.values()];
-  }, [data.eventsBySource, data.alertsByDay, hourly, range]);
+  const bucket = data.bucket ?? (range === "1d" ? "hour" : "day");
+  const hourly = bucket === "hour";
+  const points = useMemo(
+    () => buildDashboardTimeline(data, range, bucket),
+    [data, range, bucket],
+  );
 
   const dayEvents = points.at(-1)?.events ?? 0;
   const hasEvents = points.some((point) => point.events > 0 || point.alerts > 0);
@@ -238,6 +193,7 @@ const DashboardStatsPage = () => {
   const [tenant, setTenant] = useState("all");
   const [range, setRange] = useState("7d");
   const [source, setSource] = useState("all");
+  const isAdmin = user?.role === "ADMIN";
   const userId = user?.role === "VIEWER" ? String(user.id) : undefined;
   const { data, isLoading, isError, refetch, isFetching, dataUpdatedAt } = useQuery(useDashboardStats(tenant, range, userId, source));
   const createdRules = data?.rulesCreated ?? 0;
@@ -258,6 +214,8 @@ const DashboardStatsPage = () => {
     tenant: tenant === "all" ? null : tenant,
     user: null,
     srcIp: null,
+    event_id: null,
+    event_ids: null,
   }), [recentFrom, source, tenant]);
   const recentLogsQuery = useInfiniteQuery(LogsInfiniteQueryWithFilters(recentFilters));
   const recentLogs = recentLogsQuery.data?.pages.flatMap((page) => page.logs).slice(0, 4) ?? [];
@@ -296,15 +254,19 @@ const DashboardStatsPage = () => {
         <EventPulse data={data} range={range} />
         <div className="grid grid-cols-1 border-t border-border/60 bg-surface-muted/35 sm:grid-cols-3">
           <div className="px-4 py-3 sm:px-5"><p className="text-xs text-ink-muted">Event source types</p><p className="mt-1 font-mono text-lg font-semibold tabular-nums text-ink">{data.sources.length.toLocaleString()}</p></div>
-          <div className="border-t border-border/60 px-4 py-3 sm:border-l sm:border-t-0 sm:px-5"><p className="text-xs text-ink-muted">Enabled detection rules</p><p className="mt-1 font-mono text-lg font-semibold tabular-nums text-chart-2">{data.ruleCountsByEnabled.find((item) => item.enabled)?.count ?? 0}</p></div>
-          <div className="border-t border-border/60 px-4 py-3 sm:border-l sm:border-t-0 sm:px-5"><p className="text-xs text-ink-muted">Paused rules</p><p className="mt-1 font-mono text-lg font-semibold tabular-nums text-ink">{data.ruleCountsByEnabled.find((item) => !item.enabled)?.count ?? 0}</p></div>
+          {isAdmin && (
+            <>
+              <div className="border-t border-border/60 px-4 py-3 sm:border-l sm:border-t-0 sm:px-5"><p className="text-xs text-ink-muted">Enabled detection rules</p><p className="mt-1 font-mono text-lg font-semibold tabular-nums text-chart-2">{data.ruleCountsByEnabled.find((item) => item.enabled)?.count ?? 0}</p></div>
+              <div className="border-t border-border/60 px-4 py-3 sm:border-l sm:border-t-0 sm:px-5"><p className="text-xs text-ink-muted">Paused rules</p><p className="mt-1 font-mono text-lg font-semibold tabular-nums text-ink">{data.ruleCountsByEnabled.find((item) => !item.enabled)?.count ?? 0}</p></div>
+            </>
+          )}
         </div>
       </div>
       <div className="overflow-hidden rounded-2xl border border-border/50 bg-card shadow-sm lg:col-span-4"><DetectionRail data={data} range={range} /></div>
     </section>
 
     <section aria-label="Detection engine and telemetry sources" className="grid gap-5 lg:grid-cols-2">
-      <div className="rounded-2xl border border-border/50 bg-card p-5 shadow-sm sm:p-6"><div className="mb-5 flex items-center justify-between"><div className="flex items-center gap-2.5"><span className="flex size-8 items-center justify-center rounded-xl bg-chart-2/10 text-chart-2"><SlidersHorizontal className="size-4" /></span><div><h2 className="text-sm font-semibold text-ink">Detection Engine Status</h2><p className="mt-0.5 text-xs text-ink-muted">Rule inventory for this workspace</p></div></div><Link to="/rules" className="inline-flex items-center gap-1 text-xs text-brand hover:underline">Manage rules <ArrowRight className="size-3" /></Link></div><RuleReadout data={data} created={createdRules} range={range} /></div>
+      <div className="rounded-2xl border border-border/50 bg-card p-5 shadow-sm sm:p-6"><div className="mb-5 flex items-center justify-between"><div className="flex items-center gap-2.5"><span className="flex size-8 items-center justify-center rounded-xl bg-chart-2/10 text-chart-2"><SlidersHorizontal className="size-4" /></span><div><h2 className="text-sm font-semibold text-ink">Detection Engine Status</h2><p className="mt-0.5 text-xs text-ink-muted">Rule inventory for this workspace</p></div></div>{isAdmin && <Link to="/rules" className="inline-flex items-center gap-1 text-xs text-brand hover:underline">Manage rules <ArrowRight className="size-3" /></Link>}</div>{isAdmin && <RuleReadout data={data} created={createdRules} range={range} />}</div>
       <div className="rounded-2xl border border-border/50 bg-card p-5 shadow-sm sm:p-6"><div className="mb-5 flex items-center justify-between"><div className="flex items-center gap-2.5"><span className="flex size-8 items-center justify-center rounded-xl bg-brand/10 text-brand"><Radio className="size-4" /></span><div><h2 className="text-sm font-semibold text-ink">Active Telemetry Pipelines</h2><p className="mt-0.5 text-xs text-ink-muted">Observed source activity in this period</p></div></div><span className="rounded-full bg-surface-muted px-2 py-1 font-mono text-xs text-ink-muted">{data.sources.length} sources</span></div><SourceReadout sources={data.sources} /></div>
     </section>
 

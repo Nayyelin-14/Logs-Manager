@@ -1,15 +1,33 @@
 # Tests
 
-Tests directory is currently empty. Tests were removed as they heavily depended on seeding infrastructure.
+The backend pytest suite lives in [backend/tests](../backend/tests). It covers
+login, ingestion, Syslog parsing, tenant isolation, dashboard aggregation,
+alert rules, and service health. The top-level directory contains the
+[appliance smoke script](smoke.sh).
 
-## Running Tests
+## Backend suite
 
-Tests require a database and Redis. To run tests:
+From the repository root, start the disposable PostgreSQL and Redis services,
+then run pytest:
 
 ```bash
-# Start dependencies
-cd .. && make test-deps
+make test-deps
+make test
+```
 
-# Run tests
-cd backend && TEST_DATABASE_URL="postgresql+asyncpg://logs:postgres_pass@localhost:55432/logs_manager_test?sslmode=disable" TEST_REDIS_PORT=56379 uv run pytest
+## Focused checks without services
+
+From the repository root, run the login-handler and Syslog-parser tests in
+isolation:
+
+```bash
+REDIS_URL=memory:// PYTHONPATH=backend backend/.venv/bin/python -m pytest --noconftest \
+  backend/tests/test_login_password.py backend/tests/test_syslog_message.py
+```
+
+Run the frontend timeline and API-base tests with Node 24:
+
+```bash
+cd frontend
+node --test scripts/dashboardTimeline.test.mjs scripts/apiBase.test.mjs
 ```

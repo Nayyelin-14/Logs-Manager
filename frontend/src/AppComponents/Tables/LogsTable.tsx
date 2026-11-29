@@ -217,7 +217,15 @@ const AllLogsTable = ({ tenant, range }: { tenant: string; range?: string }) => 
     URL.revokeObjectURL(url);
   };
 
-  const hasActiveFilters = Boolean(filterValues.date || filterValues.search || filterValues.severity || filterValues.eventType || filterValues.source);
+  const hasActiveFilters = Boolean(
+  filterValues.date || 
+  filterValues.search || 
+  filterValues.severity || 
+  filterValues.eventType || 
+  filterValues.source ||
+  filterValues.event_id ||
+  (filterValues.event_ids && filterValues.event_ids.length > 0)
+);
 
   return (
     <section id="logs" className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 pb-12 scroll-mt-20">
@@ -394,6 +402,17 @@ const AllLogsTable = ({ tenant, range }: { tenant: string; range?: string }) => 
           {filterValues.severity && <FilterChip label={`severity:${filterValues.severity}`} onRemove={() => handleFilterChange("severity", "")} />}
           {filterValues.eventType && <FilterChip label={`event:${filterValues.eventType}`} onRemove={() => handleFilterChange("eventType", "")} />}
           {filterValues.source && <FilterChip label={`source:${filterValues.source}`} onRemove={() => handleFilterChange("source", "")} />}
+          {filterValues.event_id && <FilterChip label={`event_id:${filterValues.event_id.slice(0, 12)}…`} onRemove={() => updateFilter("event_id", null)} />}
+          {filterValues.event_ids && filterValues.event_ids.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {filterValues.event_ids.map((id, idx) => (
+                <FilterChip key={`event-id-${idx}`} label={`event:${id.slice(0, 12)}…`} onRemove={() => {
+                  const remaining = filterValues.event_ids!.filter((_, i) => i !== idx);
+                  updateFilter("event_ids", remaining.length > 0 ? remaining : null);
+                }} />
+              ))}
+            </div>
+          )}
         </div>
       )}
 

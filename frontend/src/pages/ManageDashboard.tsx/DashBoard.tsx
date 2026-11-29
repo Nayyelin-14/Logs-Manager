@@ -25,9 +25,10 @@ const DashBoard = () => {
 
   // Fetch all tenants for dropdown, filter out any with empty names
   const allTenantsData = useSuspenseQuery(DataCountQuery("all"));
-  const tenantNames = (allTenantsData?.data?.tenants ?? [])
-    .filter((item: any) => item?.tenant && String(item.tenant).trim() !== "")
-    .map((item: { tenant: string }) => item.tenant);
+  const tenants: { tenant: string }[] = allTenantsData.data?.tenants ?? [];
+  const tenantNames = tenants
+    .filter((item) => item?.tenant && String(item.tenant).trim() !== "")
+    .map((item) => item.tenant);
 
   // Fetch counts for current tenant filter
   const { data: dataCount } = useSuspenseQuery(DataCountQuery(tenant));

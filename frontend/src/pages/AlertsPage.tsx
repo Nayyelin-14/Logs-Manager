@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Activity, AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronRight, CircleDot, RefreshCw, Search, Shield, X, ExternalLink } from "lucide-react";
 import { useSearchParams, useNavigate } from "react-router-dom";
@@ -29,7 +29,8 @@ export default function AlertsPage() {
   const query = useInfiniteQuery(AlertsInfiniteQuery(filters));
   const alerts = query.data?.pages.flatMap((page) => page.alerts) ?? [];
   const lastUpdated = query.dataUpdatedAt ? new Date(query.dataUpdatedAt) : null;
-  const selected = alerts.find((alert) => alert.id === selectedId) ?? alerts.find((alert) => !isResolved(alert.status)) ?? alerts[0];
+  // Compute selected: if selectedId is set and exists in alerts, use it; otherwise show nothing (don't auto-select)
+  const selected = alerts.find((alert) => alert.id === selectedId);
   const openCount = alerts.filter((alert) => !isResolved(alert.status)).length;
   const criticalCount = alerts.filter((alert) => !isResolved(alert.status) && alert.severity.toLowerCase() === "critical").length;
   const highCount = alerts.filter((alert) => !isResolved(alert.status) && alert.severity.toLowerCase() === "high").length;
@@ -194,18 +195,49 @@ function QueueRow({ alert, selected, onClick }: { alert: AlertRecord; selected: 
 function AlertDetail({ alert, admin, isPending, onResolve, onClose }: { alert: AlertRecord; admin: boolean; isPending: boolean; onResolve: () => void; onClose: () => void }) {
   const time = new Date(alert.triggeredAt);
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { updateFilter } = useSecurityEventFilterStore();
 
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
   const handleViewRelatedLogs = () => {
-    // Set the tenant filter and navigate to logs page
+    // Set the tenant filter and event_ids filter
     if (alert.tenant) {
       updateFilter("tenant", alert.tenant);
     }
-    // Use the first event ID as search query to find related logs
-    const firstEventId = alert.eventIds[0];
-    if (firstEventId) {
-      updateFilter("search", firstEventId);
+    if (alert.eventIds.length > 0) {
+      updateFilter("event_ids", alert.eventIds);
     }
+    // Invalidate logs queries so they refetch with new filters
+    queryClient.invalidateQueries({ queryKey: ["logs"], exact: false });
+    navigate("/logs");
+  };
+
+  const handleClearEventId = (id: string) => {
+    // Remove this specific event ID from the filter
+    const remainingIds = alert.eventIds.filter(eid => eid !== id);
+    if (remainingIds.length > 0) {
+      updateFilter("event_ids", remainingIds);
+    } else {
+      updateFilter("event_ids", null);
+    }
+  };
+
+  const handleEventClick = (id: string) => {
+    if (alert.tenant) {
+      updateFilter("tenant", alert.tenant);
+    }
+    updateFilter("event_id", id);
+    // Invalidate logs queries so they refetch with new filters
+    queryClient.invalidateQueries({ queryKey: ["logs"], exact: false });
     navigate("/logs");
   };
 
@@ -221,7 +253,7 @@ function AlertDetail({ alert, admin, isPending, onResolve, onClose }: { alert: A
     </p>}
     <section className="flex flex-col gap-2"><h3 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">Detection context</h3><p className="rounded-2xl border border-border/35 bg-surface-muted/50 p-3.5 text-xs leading-5 text-ink">{alert.description || alert.rule?.description || "No additional detection narrative is available."}</p></section>
     <section className="flex flex-col gap-2.5"><h3 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">Affected entities</h3><div className="grid grid-cols-2 gap-2"><Entity label="Tenant" value={alert.tenant} /><Entity label="Alert ID" value={alert.id} mono /></div></section>
-    <section className="flex flex-col gap-2.5"><div className="flex items-center justify-between"><h3 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">Linked telemetry</h3><span className="inline-flex items-center gap-1 font-mono text-xs text-ink-muted"><Activity className="size-3" />{alert.eventIds.length} events</span></div>{alert.eventIds.length ? <div className="flex flex-col gap-1.5">{alert.eventIds.map((id) => <div key={id} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-border/30 bg-surface-muted/40 px-3.5 py-2.5"><span className="truncate font-mono text-xs text-ink">{id}</span><ChevronRight className="size-3 shrink-0 text-ink-muted" /></div>)}</div> : <p className="rounded-xl bg-surface-muted/40 px-3 py-2.5 text-xs text-ink-muted">No linked event IDs were recorded.</p>}</section>
+    <section className="flex flex-col gap-2.5"><div className="flex items-center justify-between"><h3 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">Linked telemetry</h3><span className="inline-flex items-center gap-1 font-mono text-xs text-ink-muted"><Activity className="size-3" />{alert.eventIds.length} events</span></div>{alert.eventIds.length ? <div className="flex flex-col gap-1.5">{alert.eventIds.map((id) => <div key={id} className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-border/30 bg-surface-muted/40 px-3.5 py-2.5"><span className="truncate font-mono text-xs text-ink">{id}</span><div className="flex items-center gap-2"><button onClick={() => handleClearEventId(id)} className="rounded-full p-0.5 text-ink-muted hover:bg-surface-muted hover:text-ink" aria-label={`Remove event ${id}`}><X className="size-3" /></button><ChevronRight className="size-3 shrink-0 text-ink-muted cursor-pointer" onClick={() => handleEventClick(id)} /></div></div>)}</div> : <p className="rounded-xl bg-surface-muted/40 px-3 py-2.5 text-xs text-ink-muted">No linked event IDs were recorded.</p>}</section>
     <div className="mt-auto border-t border-border/40 pt-4"><div className="flex items-center gap-2 text-xs text-ink-muted"><Shield className="size-3.5 text-emerald-400" /><span>{userRoleLabel(admin)}</span></div>{admin && !isResolved(alert.status) && <Button onClick={onResolve} disabled={isPending} className="mt-3 h-11 w-full gap-2 rounded-xl bg-brand text-white hover:opacity-90"><Check className="size-4" />{isPending ? "Resolving alert…" : "Resolve alert"}</Button>}{isResolved(alert.status) && <div className="mt-3 flex items-center justify-center gap-2 rounded-xl bg-emerald-500/10 py-3 text-xs font-medium text-emerald-400"><Check className="size-4" /> Alert resolved</div>}{alert.eventIds.length > 0 && <Button variant="outline" onClick={handleViewRelatedLogs} className="mt-3 h-11 w-full gap-2 rounded-xl border border-brand/30 bg-brand/5 text-brand hover:bg-brand/10"><ExternalLink className="size-4" />View Related Logs</Button>}</div>
   </div>;
 }

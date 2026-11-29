@@ -100,21 +100,17 @@ when host port 514 is busy, set `SYSLOG_HOST_PORT=5514`.
 
 ```bash
 # UDP — firewall sample
-logger --udp --server 127.0.0.1 --port 514 \
-  '<134>Aug 20 12:44:56 fw01 vendor=demo product=ngfw action=deny \
-  src=10.0.1.10 dst=8.8.8.8 spt=5353 dpt=53 proto=udp \
-  msg="DNS blocked" policy=Block-DNS'
+bash samples/send_syslog.sh --now udp samples/syslog_firewall.log
 
 # TCP — router sample
-echo '<190>Aug 20 13:01:02 r1 if=ge-0/0/1 event=link-down \
-mac=aa:bb:cc:dd:ee:ff reason=carrier-loss' | nc 127.0.0.1 514
+bash samples/send_syslog.sh --now tcp samples/syslog_network.log
 ```
 
 Local dev uses the backend listener on 5514:
 
 ```bash
-SYSLOG_PORT=5514 ./samples/send_syslog.sh udp samples/syslog_firewall.log
-SYSLOG_PORT=5514 ./samples/send_syslog.sh tcp samples/syslog_network.log
+SYSLOG_PORT=5514 bash samples/send_syslog.sh --now udp samples/syslog_firewall.log
+SYSLOG_PORT=5514 bash samples/send_syslog.sh --now tcp samples/syslog_network.log
 ```
 
 Wait ~10 seconds and confirm the firewall/network events in **Event Stream**.
@@ -140,14 +136,16 @@ curl -sS -X POST "$LMS_API/ingest" \
     "user": "alice",
     "ip": "203.0.113.7",
     "reason": "wrong_password",
-    "severity": 5,
-    "@timestamp": "2026-11-05T10:00:00Z"
+    "severity": 5
   }'
 ```
 
 `app_login_failed` is normalized to `action=login`, `outcome=failure` even when
 the producer omits `action`. That is what makes API login failures count toward
 repeated-failure rules.
+With no timestamp in this example, ingestion uses the current time. If the
+assignment JSON is already saved as a file, send a fresh copy with
+`python3 samples/post_logs.py --now --url "$LMS_API" path/to/sample.json`.
 
 ### 1c. File upload (AWS / M365 / AD)
 
@@ -166,6 +164,9 @@ curl -sS -X POST "$LMS_API/ingest/file" \
 ```
 
 Verify normalized fields in the UI (event type, source IP, user, cloud fields).
+File uploads preserve the sample timestamps. Use the **Event Stream** date
+filter to find the original records. To replay the samples into the current
+dashboard window, send each JSON file with `samples/post_logs.py --now`.
 
 ---
 
@@ -193,19 +194,23 @@ filtered or 403 response for another tenant, while a platform ADMIN (tenant
 
 Dashboard:
 
-- KPI cards: total events, failed logins, open alerts, active sources
-- Timeline stacked by source
+- Total event volume, active source counts, and recent detections
+- Event and detection timeline, hourly for 24h and daily for longer windows
 - Top source IPs, top users, top event types, source distribution
 
 Filters:
 
-- Time range: 15m, 1h, 24h, 7d, custom
-- Tenant: platform admin can pick “All” or one tenant; viewers are locked to
-  their own tenant
-- Source multi-select, severity, user, source IP, free-text search
+- Time range: **24h**, **3d**, **7d** (default), or **30d**
+- Tenant: platform admins can pick **All tenants** or one tenant. Tenant-bound
+  accounts see data for their own tenant.
+- Source: **All sources** or one source. The source filter applies to event
+  totals, Top N lists, and the event series. The detection series remains scoped
+  by time and tenant, and recent alerts are scoped by tenant.
 
-Every filter change re-queries all widgets. The Event Stream metrics reflect the
-currently loaded page, not the whole result set.
+The dashboard filters by event time. The assignment's August 2025 examples are
+outside every dashboard preset when replayed with their original timestamps.
+In **Event Stream**, use date, source, severity, event type, or free-text search
+to find individual records. Its summary metrics describe the loaded records.
 
 ---
 

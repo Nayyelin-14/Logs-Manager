@@ -190,6 +190,12 @@ const fetchInfiniteLogsWithFilters = async ({
       }
     }
     if (filters.search) searchParams.append("q", filters.search);
+    if (filters.event_id) searchParams.append("event_id", filters.event_id);
+    if (filters.event_ids && filters.event_ids.length > 0) {
+      for (const id of filters.event_ids) {
+        searchParams.append("event_ids", id);
+      }
+    }
     if (searchParams.toString()) {
       query += `&${searchParams.toString()}`;
     }

@@ -61,6 +61,8 @@ export interface DashboardStats {
   sources: SourceData[];
   recentAlert: AlertTableProps[];
   bucket?: "hour" | "day";
+  windowStart?: string;
+  windowEnd?: string;
 }
 export interface PaginatedAlertsResponse {
   alerts: (AlertTableProps & { description: string; eventIds: string[]; rule: { name: string; description: string | null } })[];
@@ -152,6 +154,8 @@ export interface SecurityEventFilters {
   tenant: string | null;
   user: string | null;
   srcIp: string | null;
+  event_id: string | null;
+  event_ids: string[] | null;
 }
 export interface RulesFilters {
   date: string;

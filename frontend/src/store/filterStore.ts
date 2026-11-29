@@ -45,6 +45,8 @@ export const useSecurityEventFilterStore =
     tenant: null,
     user: null,
     srcIp: null,
+    event_id: null,
+    event_ids: null,
   });
 export const useRuleFilterStore = createFilterStore<RulesFilters>({
   date: "",
