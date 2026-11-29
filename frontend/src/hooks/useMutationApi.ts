@@ -9,7 +9,6 @@ type IngestResponse = {
   eventId: string;
   message: string;
   event: any;
-  alertTriggered: boolean;
   alerts: any[];
 };
 
@@ -50,14 +49,12 @@ export function useAppMutation<
 
       toast.success(msg);
 
-      if (successData?.alertTriggered && successData.alerts?.length) {
+      if (Array.isArray(successData?.alerts) && successData.alerts.length > 0) {
         toast.warning(
           `Alert triggered: ${
             successData.alerts[0]?.title || "Check alerts for details"
           }`
         );
-      } else if (successData?.alertTriggered) {
-        toast.warning(`Alert triggered: Check alerts for details`);
       }
     },
     onError: (err: any) => {
