@@ -420,7 +420,7 @@ const AllLogsTable = ({ tenant, range }: { tenant: string; range?: string }) => 
                     expanded={expanded === event.id}
                     onToggle={() => setExpanded(expanded === event.id ? null : event.id)}
                     deleting={logDeleting}
-                    onDelete={() => deleteLog(event.id)}
+                    onDelete={user?.role === "ADMIN" ? () => deleteLog(event.id) : undefined}
                   />
                 )) : <TableEmptyState colSpan={7} message="No events match this query." onRetry={refetch} />}
               </tbody>
@@ -485,7 +485,7 @@ function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }
   return <span className="inline-flex items-center gap-1 rounded-full border border-[#272b33] bg-[#1b1f26] px-2.5 py-1 font-mono text-xs text-ink"><span>{label}</span><button onClick={onRemove} aria-label={`Remove ${label} filter`} className="text-ink-muted hover:text-brand"><X className="size-3" /></button></span>;
 }
 
-function EventRow({ event, expanded, onToggle, deleting, onDelete }: { event: LogTypes; expanded: boolean; onToggle: () => void; deleting: boolean; onDelete: () => void }) {
+function EventRow({ event, expanded, onToggle, deleting, onDelete }: { event: LogTypes; expanded: boolean; onToggle: () => void; deleting: boolean; onDelete?: () => void }) {
   const payload = JSON.stringify(event, null, 2);
   const severity = getSeverityTone(event.severityLevel);
   const source = getSourceTone(event.source);
@@ -554,14 +554,16 @@ function EventRow({ event, expanded, onToggle, deleting, onDelete }: { event: Lo
                 <button onClick={copyPayload} className="inline-flex items-center gap-1 rounded-lg border border-[#272b33] bg-[#1b1f26] px-2.5 py-1.5 text-xs text-ink-muted transition-colors hover:text-ink">
                   <Copy className="size-3" /> Copy JSON
                 </button>
-                <DeleteConfirmDialog
-                  isDeleting={deleting}
-                  onConfirm={onDelete}
-                  title="Delete this event?"
-                  description="This event will be permanently removed from the normalized stream and cannot be recovered."
-                  targetName={event.eventType || "Unnamed event"}
-                  targetEmail={event.id}
-                />
+                {onDelete && (
+                  <DeleteConfirmDialog
+                    isDeleting={deleting}
+                    onConfirm={onDelete}
+                    title="Delete this event?"
+                    description="This event will be permanently removed from the normalized stream and cannot be recovered."
+                    targetName={event.eventType || "Unnamed event"}
+                    targetEmail={event.id}
+                  />
+                )}
               </div>
             </div>
             <div className="grid gap-3 lg:grid-cols-12">
