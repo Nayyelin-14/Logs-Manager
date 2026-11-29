@@ -68,6 +68,9 @@ def decode_token(token: str, secret: str) -> dict:
     return jwt.decode(token, secret, algorithms=[settings.JWT_ALGORITHM])
 
 
+PASSWORD_RESET_REQUIRED = "!password-reset-required"
+
+
 def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt(12)).decode()
 

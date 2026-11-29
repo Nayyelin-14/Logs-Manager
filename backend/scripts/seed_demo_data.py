@@ -40,7 +40,7 @@ from sqlalchemy import select, text  # noqa: E402
 
 from app.core.config import get_settings  # noqa: E402
 from app.core.database import async_session_maker  # noqa: E402
-from app.core.security import hash_password  # noqa: E402
+from app.core.security import PASSWORD_RESET_REQUIRED, hash_password  # noqa: E402
 from app.models.alert import AlertRule  # noqa: E402
 from app.models.tenant import Tenant  # noqa: E402
 from app.models.user import User  # noqa: E402
@@ -114,12 +114,12 @@ def resolve_ingest_key() -> tuple[str, bool]:
     return key, True
 
 
-def resolve_seed_passwords(existing_usernames: set[str]) -> dict[str, str | None]:
+def resolve_seed_passwords(usernames_with_passwords: set[str]) -> dict[str, str | None]:
     """Resolve passwords.
 
     An explicit env password always wins. Without one, a password is generated
-    only for users that do not exist yet, so re-running the seed does not
-    silently rotate working demo credentials.
+    only for users without usable credentials, so re-running the seed does
+    not silently rotate working demo credentials.
     """
     saas_mode = os.environ.get("SAAS_MODE", "false").strip().lower() in (
         "1",
@@ -134,7 +134,7 @@ def resolve_seed_passwords(existing_usernames: set[str]) -> dict[str, str | None
         if value:
             resolved[username] = value
             continue
-        if username in existing_usernames:
+        if username in usernames_with_passwords:
             resolved[username] = None
             continue
         if saas_mode:
@@ -426,9 +426,16 @@ async def run_seed() -> None:
             await session.commit()
 
             # Passwords are resolved after we know which users already exist.
-            existing_users = await session.execute(select(User.username))
-            existing_usernames = {row[0] for row in existing_users.fetchall()}
-            passwords = resolve_seed_passwords(existing_usernames)
+            existing_users = await session.execute(
+                select(User.username, User.password).where(
+                    User.username.in_(SEED_PASSWORD_ENV_VARS)
+                )
+            )
+            usernames_with_passwords = {
+                username for username, password in existing_users
+                if password and password != PASSWORD_RESET_REQUIRED
+            }
+            passwords = resolve_seed_passwords(usernames_with_passwords)
 
             print("Seeding demo users...")
             created_users = []

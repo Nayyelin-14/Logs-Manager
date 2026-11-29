@@ -13,6 +13,7 @@ from sqlalchemy import select
 from app.core.config import get_settings
 from app.core.database import get_session
 from app.core.security import (
+    PASSWORD_RESET_REQUIRED,
     TokenPayload,
     hash_password,
     verify_password,
@@ -152,7 +153,11 @@ async def login(
         if tenant and not tenant.is_active:
             raise HTTPException(status_code=403, detail="Tenant is not active.")
 
-    if user.password and not verify_password(login_request.password, user.password):
+    if (
+        not user.password
+        or user.password == PASSWORD_RESET_REQUIRED
+        or not verify_password(login_request.password, user.password)
+    ):
         _record_failed_login(email)
         locked, retry_after = _is_locked_out(email)
         if locked:

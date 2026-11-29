@@ -10,7 +10,7 @@ class User(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     username = Column(String(50), nullable=True)
     email = Column(String(255), unique=True, nullable=False)
-    password = Column(String(255), nullable=True)
+    password = Column(String(255), nullable=False)
     role = Column(SQLEnum(Role, name="Role"), nullable=False)
     tenant = Column(String(100), nullable=True)
     status = Column(SQLEnum(Status, name="Status"), nullable=False)
