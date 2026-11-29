@@ -260,4 +260,4 @@ Expected: Alert with notifications showing `status: "sent"` for both Discord web
 - **Current branch:** `main`
 - **Branches synchronized:** `main` and `dev` both at commit `f4acabc`
 - **Pushed to origin:** Both branches pushed
-- **HEAD commit:** `f4acabc` — `fix: correct verification matrix SaaS statuses and .gitignore`
+- **HEAD commit:** `c4fa7f8` — `fix: Redis key prefix isolation, redact docs credentials, update OAuth status`
