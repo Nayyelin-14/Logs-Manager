@@ -23,6 +23,7 @@ import {
 import { useAppMutation } from "../../hooks/useMutationApi";
 import { invalidateAllDataCount, invalidateUserQueries } from "../../api/query";
 import { PassworInput } from "./PasswordInput";
+import { useUserStore } from "../../store/userStore";
 
 interface Tenant {
   id: string;
@@ -41,7 +42,10 @@ const CreateForm: React.FC<CreateFormProps> = ({
   setOpen,
   tenant,
 }) => {
-  // Fetch existing tenants for dropdown
+  const user = useUserStore((state) => state.user);
+  const ownTenant = user?.tenant ?? "";
+  const isPlatformAdmin = user?.role === "ADMIN" && !ownTenant;
+
   const { data: tenants = [], isLoading: isLoadingTenants } = useQuery<Tenant[]>({
     queryKey: ["tenants"],
     queryFn: async () => {
@@ -49,6 +53,7 @@ const CreateForm: React.FC<CreateFormProps> = ({
       const response = await adminApi.get("/tenants");
       return response.data;
     },
+    enabled: isPlatformAdmin && formName === "Create User",
   });
 
   const form = useForm<CreateUserFormInput, unknown, CreateUserFormValues>({
@@ -57,7 +62,7 @@ const CreateForm: React.FC<CreateFormProps> = ({
       username: "",
       role: "VIEWER",
       email: "",
-      tenant: "",
+      tenant: ownTenant,
       password: "",
       confirmPassword: "",
       create_tenant: false,
@@ -77,9 +82,12 @@ const CreateForm: React.FC<CreateFormProps> = ({
     errorMessage: "Failed to create user.",
   });
 
-  const onSubmit = form.handleSubmit((values) => createUser(values, {
-    onSuccess: () => setOpen(false),
-  }));
+  const onSubmit = form.handleSubmit((values) => {
+    const payload = isPlatformAdmin
+      ? values
+      : { ...values, tenant: ownTenant, create_tenant: false };
+    createUser(payload, { onSuccess: () => setOpen(false) });
+  });
 
   if (formName !== "Create User") {
     return null;
@@ -126,7 +134,7 @@ const CreateForm: React.FC<CreateFormProps> = ({
           />
         </div>
 
-        <FormField
+        {isPlatformAdmin && <FormField
           control={form.control}
           name="create_tenant"
           render={({ field }) => (
@@ -150,7 +158,7 @@ const CreateForm: React.FC<CreateFormProps> = ({
               </div>
             </FormItem>
           )}
-        />
+        />}
 
         <div className="grid gap-4 sm:grid-cols-2">
           <FormField
@@ -160,7 +168,9 @@ const CreateForm: React.FC<CreateFormProps> = ({
               <FormItem>
                 <FormLabel>Tenant scope</FormLabel>
                 <FormControl>
-                  {isLoadingTenants ? (
+                  {!isPlatformAdmin ? (
+                    <Input {...field} readOnly className="h-10 rounded-xl border-border/60 bg-surface-container-low px-3.5 text-[13px]" />
+                  ) : isLoadingTenants ? (
                     <Input placeholder="Loading tenants..." disabled className="h-10 rounded-xl border-border/60 bg-surface-container-low px-3.5 text-[13px]" />
                   ) : watchCreateTenant ? (
                     <Input
