@@ -403,6 +403,7 @@ async def _deliver_notifications(
             },
             tenant=tenant,
             severity=severity,
+            group_by=group_by,
             group_value=str(group_value),
             count=int(count),
             window_minutes=window_minutes,
@@ -487,21 +488,25 @@ async def _deliver_notifications(
                 entry["final_status"] = STATUS_FAILED
                 continue
 
-            subject = f"[{severity.upper()}] {rule_name}"
+            deployment = get_settings().DEPLOYMENT_MODE or "local"
+            subject = f"[{deployment.upper()}] [{severity.upper()}] {rule_name}"
             alert_description = alert_obj.description or rule_name
-            safe = {
-                "rule_name": html.escape(str(rule_name)),
-                "tenant": html.escape(str(tenant)),
-                "description": html.escape(str(alert_description)),
-                "group_by": html.escape(str(group_by)),
-                "group_value": html.escape(str(group_value)),
+            rule_dict = {
+                "id": rule_id,
+                "name": rule_name,
+                "description": alert_description,
+                "severity": severity,
+                "type": "threshold",
+                "filter": (notify or {}).get("filter", {}),
+                "group_by": group_by,
+                "threshold": int((notify or {}).get("threshold", 5) or 5),
+                "window_minutes": window_minutes,
             }
             html_body = build_alert_email_html(
                 alert_id=alert_obj.id,
-                rule_name=rule_name,
-                severity=severity,
+                rule=rule_dict,
                 tenant=tenant,
-                description=alert_description,
+                severity=severity,
                 group_by=group_by,
                 group_value=str(group_value),
                 count=int(count),
@@ -512,10 +517,9 @@ async def _deliver_notifications(
             )
             text_body = build_alert_email_text(
                 alert_id=alert_obj.id,
-                rule_name=rule_name,
-                severity=severity,
+                rule=rule_dict,
                 tenant=tenant,
-                description=alert_description,
+                severity=severity,
                 group_by=group_by,
                 group_value=str(group_value),
                 count=int(count),

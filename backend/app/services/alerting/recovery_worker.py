@@ -205,6 +205,7 @@ async def _recover_alert_notifications(
                         },
                         tenant=alert.tenant,
                         severity=alert.severity,
+                        group_by=group_by,
                         group_value=str(alert.group_value or ""),
                         count=int(alert.count or 0),
                         window_minutes=int(getattr(rule, "window_minutes", 5) or 5),
@@ -243,6 +244,7 @@ async def _recover_alert_notifications(
                         },
                         tenant=alert.tenant,
                         severity=alert.severity,
+                        group_by=group_by,
                         group_value=str(alert.group_value or ""),
                         count=int(alert.count or 0),
                         window_minutes=int(getattr(rule, "window_minutes", 5) or 5),
@@ -271,12 +273,23 @@ async def _recover_alert_notifications(
 
                 settings = get_settings()
                 group_by = getattr(rule, "group_by", "src_ip") or "src_ip"
+                rule_name = getattr(rule, "name", "Unknown Rule")
+                rule_dict = {
+                    "id": alert.rule_id,
+                    "name": rule_name,
+                    "description": alert.description or rule_name,
+                    "severity": alert.severity,
+                    "type": "threshold",
+                    "filter": notify.get("filter", {}),
+                    "group_by": group_by,
+                    "threshold": int(notify.get("threshold", 5) or 5),
+                    "window_minutes": int(getattr(rule, "window_minutes", 5) or 5),
+                }
                 html_body = build_alert_email_html(
                     alert_id=alert.id,
-                    rule_name=getattr(rule, "name", "Unknown Rule"),
-                    severity=alert.severity,
+                    rule=rule_dict,
                     tenant=alert.tenant,
-                    description=alert.description or getattr(rule, "name", "Unknown Rule"),
+                    severity=alert.severity,
                     group_by=group_by,
                     group_value=str(alert.group_value or ""),
                     count=int(alert.count or 0),
@@ -299,10 +312,9 @@ async def _recover_alert_notifications(
                 )
                 text_body = build_alert_email_text(
                     alert_id=alert.id,
-                    rule_name=getattr(rule, "name", "Unknown Rule"),
-                    severity=alert.severity,
+                    rule=rule_dict,
                     tenant=alert.tenant,
-                    description=alert.description or getattr(rule, "name", "Unknown Rule"),
+                    severity=alert.severity,
                     group_by=group_by,
                     group_value=str(alert.group_value or ""),
                     count=int(alert.count or 0),
@@ -326,7 +338,7 @@ async def _recover_alert_notifications(
 
                 email_result = await send_email_notification(
                     recipient=email_recipient,
-                    subject=f"[{alert.severity.upper()}] {getattr(rule, 'name', 'Unknown Rule')}",
+                    subject=f"[{get_settings().DEPLOYMENT_MODE.upper()}] [{alert.severity.upper()}] {getattr(rule, 'name', 'Unknown Rule')}",
                     html_body=html_body,
                     text_body=text_body,
                 )

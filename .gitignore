@@ -46,3 +46,6 @@ _review
 .env.example.vercel
 .env.*.render.example
 .env.*.vercel.example
+
+backend/config/gmail_credentials.json
+backend/config/gmail_token.json

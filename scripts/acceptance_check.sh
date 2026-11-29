@@ -65,7 +65,22 @@ except Exception:
 filter_ip = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] else None
 alerts = data if isinstance(data, list) else data.get('alerts', [])
 if filter_ip:
-    alerts = [a for a in alerts if a.get('group') == filter_ip or a.get('dedupe_key','').endswith(':' + filter_ip)]
+    matched = []
+    for a in alerts:
+        # Support both flat payload (build_webhook_payload) and Discord
+        # embed payload (build_discord_payload).
+        if a.get('group') == filter_ip or a.get('dedupe_key','').endswith(':' + filter_ip):
+            matched.append(a)
+            continue
+        # Discord embed format: fields nested inside embeds[0].fields[]
+        embeds = a.get('embeds', [])
+        if isinstance(embeds, list) and len(embeds) > 0:
+            fields = embeds[0].get('fields', [])
+            for f in fields:
+                if isinstance(f, dict) and f.get('value') == filter_ip:
+                    matched.append(a)
+                    break
+    alerts = matched
 print(len(alerts))
 PY
 }

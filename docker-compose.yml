@@ -81,6 +81,13 @@ services:
       # Absolute base URL used in alert email/webhook links. Discord rejects
       # relative embed URLs.
       - PUBLIC_APP_URL=${PUBLIC_APP_URL:-https://localhost}
+      # Deployment identity for notification origin identification.
+      - DEPLOYMENT_MODE=${DEPLOYMENT_MODE:-local}
+      # Gmail OAuth configuration (used when EMAIL_PROVIDER=gmail).
+      - GMAIL_CLIENT_ID=${GMAIL_CLIENT_ID:-}
+      - GMAIL_CLIENT_SECRET=${GMAIL_CLIENT_SECRET:-}
+      - GMAIL_REFRESH_TOKEN=${GMAIL_REFRESH_TOKEN:-}
+      - GMAIL_SENDER_EMAIL=${GMAIL_SENDER_EMAIL:-}
       - CORS_ORIGINS=${CORS_ORIGINS:-'["http://localhost:5173", "http://localhost:8080"]'}
       - ALLOWED_HOSTS=${ALLOWED_HOSTS:-'["localhost", "127.0.0.1", "*.logmanager.local"]'}
     ports:
@@ -131,6 +138,13 @@ services:
       - ALERT_EMAIL_FROM=${ALERT_EMAIL_FROM:-}
       - ALERT_WEBHOOK_URL=${ALERT_WEBHOOK_URL:-}
       - PUBLIC_APP_URL=${PUBLIC_APP_URL:-https://localhost}
+      # Deployment identity for notification origin identification.
+      - DEPLOYMENT_MODE=${DEPLOYMENT_MODE:-local}
+      # Gmail OAuth configuration (used when EMAIL_PROVIDER=gmail).
+      - GMAIL_CLIENT_ID=${GMAIL_CLIENT_ID:-}
+      - GMAIL_CLIENT_SECRET=${GMAIL_CLIENT_SECRET:-}
+      - GMAIL_REFRESH_TOKEN=${GMAIL_REFRESH_TOKEN:-}
+      - GMAIL_SENDER_EMAIL=${GMAIL_SENDER_EMAIL:-}
     ports:
       - "${SYSLOG_BIND_IP:-0.0.0.0}:${SYSLOG_HOST_PORT:-514}:5514/udp"
       - "${SYSLOG_BIND_IP:-0.0.0.0}:${SYSLOG_HOST_PORT:-514}:5514/tcp"
@@ -166,6 +180,13 @@ services:
       - RESEND_API_KEY=${RESEND_API_KEY:-}
       - ALERT_EMAIL_FROM=${ALERT_EMAIL_FROM:-}
       - NOTIFICATION_RECOVERY_INTERVAL_SECONDS=${NOTIFICATION_RECOVERY_INTERVAL_SECONDS:-300}
+      # Deployment identity for notification origin identification.
+      - DEPLOYMENT_MODE=${DEPLOYMENT_MODE:-local}
+      # Gmail OAuth configuration (used when EMAIL_PROVIDER=gmail).
+      - GMAIL_CLIENT_ID=${GMAIL_CLIENT_ID:-}
+      - GMAIL_CLIENT_SECRET=${GMAIL_CLIENT_SECRET:-}
+      - GMAIL_REFRESH_TOKEN=${GMAIL_REFRESH_TOKEN:-}
+      - GMAIL_SENDER_EMAIL=${GMAIL_SENDER_EMAIL:-}
     command: python3 -m app.worker
     depends_on:
       db:

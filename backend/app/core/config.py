@@ -46,15 +46,23 @@ class Settings(BaseSettings):
 
     OTP_EMAIL_ENABLED: bool = True
     ALERT_EMAIL_ENABLED: bool = True
-    # Email provider selection: only "resend" is supported. SMTP has been removed.
+    # Email provider selection: "resend" or "gmail".
     EMAIL_PROVIDER: str = "resend"
     # Master switch for outbound alert email. Disabled until a provider is configured.
     EMAIL_ENABLED: bool = False
+    # Deployment mode: "local", "saas", or "appliance". Server-controlled only.
+    DEPLOYMENT_MODE: str = "local"
     # Resend HTTPS API configuration (used for all alert email delivery).
     # Obtain the API key from the Resend dashboard; never commit it.
     RESEND_API_KEY: Optional[str] = None
     ALERT_EMAIL_FROM: Optional[str] = None
     ALERT_WEBHOOK_URL: Optional[str] = None
+    # Gmail OAuth configuration (used when EMAIL_PROVIDER=gmail).
+    # Obtain credentials from Google Cloud Console; never commit them.
+    GMAIL_CLIENT_ID: Optional[str] = None
+    GMAIL_CLIENT_SECRET: Optional[str] = None
+    GMAIL_REFRESH_TOKEN: Optional[str] = None
+    GMAIL_SENDER_EMAIL: Optional[str] = None
     # Public base URL of the web UI. Alert emails and webhook payloads use it
     # to build absolute links (``{PUBLIC_APP_URL}/alerts/{id}``). Discord, for
     # example, rejects embed URLs that are not absolute.

@@ -940,13 +940,62 @@ async def send_test_notification(
                 )
                 continue
             try:
+                from app.services.email_templates import build_alert_email_html, build_alert_email_text, build_notification_context
+                rule_dict = {
+                    "id": "test",
+                    "name": "Test Notification",
+                    "description": "This is a test notification from Logs Manager.",
+                    "severity": "low",
+                    "type": "test",
+                    "filter": {},
+                    "group_by": "none",
+                    "threshold": 1,
+                    "window_minutes": 0,
+                }
+                ctx = build_notification_context(
+                    alert_id="test",
+                    rule=rule_dict,
+                    tenant=current_user.tenant or "demo",
+                    severity="low",
+                    group_by="none",
+                    group_value="test",
+                    count=1,
+                    window_minutes=0,
+                    first_seen=datetime.now(timezone.utc).isoformat(),
+                    last_seen=datetime.now(timezone.utc).isoformat(),
+                    link=getattr(settings, "PUBLIC_APP_URL", "http://localhost") + "/alerts/test",
+                )
+                html_body = build_alert_email_html(
+                    alert_id="test",
+                    rule=rule_dict,
+                    tenant=current_user.tenant or "demo",
+                    severity="low",
+                    group_by="none",
+                    group_value="test",
+                    count=1,
+                    window_minutes=0,
+                    first_seen=datetime.now(timezone.utc).isoformat(),
+                    last_seen=datetime.now(timezone.utc).isoformat(),
+                    link=getattr(settings, "PUBLIC_APP_URL", "http://localhost") + "/alerts/test",
+                )
+                text_body = build_alert_email_text(
+                    alert_id="test",
+                    rule=rule_dict,
+                    tenant=current_user.tenant or "demo",
+                    severity="low",
+                    group_by="none",
+                    group_value="test",
+                    count=1,
+                    window_minutes=0,
+                    first_seen=datetime.now(timezone.utc).isoformat(),
+                    last_seen=datetime.now(timezone.utc).isoformat(),
+                    link=getattr(settings, "PUBLIC_APP_URL", "http://localhost") + "/alerts/test",
+                )
                 result = await send_email_notification(
                     recipient=recipient,
                     subject="Logs Manager test notification",
-                    html_body="<p>This is a test notification from Logs Manager. "
-                    "Email delivery is configured correctly.</p>",
-                    text_body="This is a test notification from Logs Manager. "
-                    "Email delivery is configured correctly.",
+                    html_body=html_body,
+                    text_body=text_body,
                 )
             except Exception as exc:
                 fail("provider_error", f"{type(exc).__name__}: {exc}", 502)
