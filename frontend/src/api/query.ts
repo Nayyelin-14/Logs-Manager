@@ -1,5 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { adminApi, API } from ".";
+import { appendFilterParam } from "./filterParams";
 import type {
   DashboardStats,
   PaginatedLogsResponse,
@@ -48,9 +49,7 @@ const fetchInfiniteUsersWithFilters = async ({
   if (filters) {
     const searchParams = new URLSearchParams();
     Object.entries(filters).forEach(([key, value]) => {
-      if (value !== null && value !== "") {
-        searchParams.append(key, String(value));
-      }
+      appendFilterParam(searchParams, key, value);
     });
     if (searchParams.toString()) {
       query += `&${searchParams.toString()}`;
@@ -176,8 +175,8 @@ const fetchInfiniteLogsWithFilters = async ({
     // The API stores normalized lowercase source values; the UI enum is
     // uppercase, so normalize here instead of relying on the server to guess.
     if (filters.source) searchParams.append("source", filters.source.toLowerCase());
-    if (filters.eventType) searchParams.append("event_type", filters.eventType);
-    if (filters.severity) searchParams.append("severity", filters.severity.toLowerCase());
+    appendFilterParam(searchParams, "event_type", filters.eventType);
+    appendFilterParam(searchParams, "severity", filters.severity?.toLowerCase());
     if (filters.user) searchParams.append("user", filters.user);
     if (filters.srcIp) searchParams.append("src_ip", filters.srcIp);
     if (filters.date) {
@@ -219,7 +218,7 @@ export const AlertsInfiniteQuery = (filters: { tenant?: string; status?: string;
   queryFn: async ({ pageParam }: { pageParam: string | null }) => {
     const params = new URLSearchParams({ limit: "25" });
     if (pageParam) params.set("cursor", pageParam);
-    Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });
+    Object.entries(filters).forEach(([key, value]) => appendFilterParam(params, key, value));
     const response = await API.get(`get-alerts?${params.toString()}`);
     return response.data as PaginatedAlertsResponse;
   },
@@ -277,9 +276,7 @@ const fetchInfiniteRulesWithFilters = async ({
   if (filters) {
     const searchParams = new URLSearchParams();
     Object.entries(filters).forEach(([key, value]) => {
-      if (value !== null && value !== "") {
-        searchParams.append(key, String(value));
-      }
+      appendFilterParam(searchParams, key, value);
     });
     if (searchParams.toString()) {
       query += `&${searchParams.toString()}`;
