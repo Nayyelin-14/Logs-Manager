@@ -49,3 +49,4 @@ _review
 
 backend/config/gmail_credentials.json
 backend/config/gmail_token.json
+.env*
