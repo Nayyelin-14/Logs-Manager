@@ -59,6 +59,15 @@ interface TableEmptyStateProps {
   onRetry: () => void;
 }
 
+export function TableQueryError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div className="flex justify-center gap-3 p-8 text-sm" role="alert">
+      <span className="self-center text-critical">{message}</span>
+      <Button variant="outline" size="sm" onClick={onRetry}>Retry</Button>
+    </div>
+  );
+}
+
 export function TableEmptyState({
   colSpan,
   message,

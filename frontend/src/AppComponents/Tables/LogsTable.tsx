@@ -41,7 +41,7 @@ import { severityOptions } from "../../lib/constants";
 import { MultiSourceLogForm } from "../Forms/MultiSourceLogForm";
 import { useAppMutation } from "../../hooks/useMutationApi";
 import { useUserStore } from "../../store/userStore";
-import { TableEmptyState, TableLoading } from "./shared/TableControls";
+import { TableEmptyState, TableLoading, TableQueryError } from "./shared/TableControls";
 import { DeleteConfirmDialog } from "./shared/DeleteConfirmDialog";
 import { localCalendarDate } from "../../lib/calendarDate";
 import { DateFilterPopover } from "./shared/DateFilterPopover";
@@ -130,7 +130,7 @@ const AllLogsTable = ({ tenant, range }: { tenant: string; range?: string }) => 
   const { filterValues, updateFilter, removeFilters } = useSecurityEventFilterStore();
   const [searchTerm, setSearchTerm] = useState(filterValues.search || "");
   const activeFiltersCount = Object.values(filterValues).filter(Boolean).length;
-  const { data, isLoading, isFetchingNextPage, fetchNextPage, hasNextPage, isFetching, refetch } =
+  const { data, isLoading, isError, isFetchingNextPage, fetchNextPage, hasNextPage, isFetching, refetch } =
     useInfiniteQuery({
       ...LogsInfiniteQueryWithFilters({ ...filterValues, tenant }),
       refetchInterval: streaming ? 15000 : false,
@@ -398,7 +398,8 @@ const AllLogsTable = ({ tenant, range }: { tenant: string; range?: string }) => 
       )}
 
       <div className="overflow-hidden rounded-2xl border border-[#22262d] bg-[#14171c] shadow-sm">
-        {isLoading && !events.length ? <TableLoading /> : (
+        {isError ? <TableQueryError message="Unable to load events." onRetry={() => refetch()} /> :
+          isLoading && !events.length ? <TableLoading /> : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[880px] border-collapse text-left">
               <thead>

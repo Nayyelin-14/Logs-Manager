@@ -32,7 +32,7 @@ import {
 import { useRuleFilterStore } from "../../store/filterStore";
 import { useAppMutation } from "../../hooks/useMutationApi";
 import { AlertRuleForm } from "../Forms/RuleForm";
-import { TableLoading } from "./shared/TableControls";
+import { TableLoading, TableQueryError } from "./shared/TableControls";
 import { DeleteConfirmDialog } from "./shared/DeleteConfirmDialog";
 import { DateFilterPopover } from "./shared/DateFilterPopover";
 import { Switch } from "../../components/ui/switch";
@@ -111,6 +111,7 @@ const AllRulesTable = ({ tenant }: TenantType) => {
     fetchNextPage,
     hasNextPage,
     isFetching,
+    isError,
     refetch,
   } = useInfiniteQuery(RulesInfiniteQueryWithFilters({ ...filterValues, tenant }));
 
@@ -383,7 +384,9 @@ const AllRulesTable = ({ tenant }: TenantType) => {
       )}
 
       <div className="overflow-hidden rounded-2xl border border-[#22262d] bg-[#0b0e12] shadow-xl shadow-black/10">
-        {isFetching && !isFetchingNextPage && !allRules.length ? (
+        {isError ? (
+          <TableQueryError message="Unable to load rules." onRetry={() => refetch()} />
+        ) : isFetching && !isFetchingNextPage && !allRules.length ? (
           <TableLoading />
         ) : (
           <div className="overflow-x-auto">
