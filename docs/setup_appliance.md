@@ -87,12 +87,15 @@ make seed
 > ```
 > Then send with `logger -n <host> -P 5514`.
 
-> **Port conflicts:** If ports 80 or 443 are already in use on your host, override them in `.env`:
+> **Host port overrides:** If Docker cannot bind host port 80 or 443, override
+> the published ports in `.env`:
 > ```
 > HTTP_PORT=8088
 > HTTPS_PORT=8443
 > ```
-> Then access the UI at `https://localhost:8443/` and the HTTP redirect at `http://localhost:8088/`.
+> Open `https://localhost:8443/`. Add `https://localhost:8443` to the
+> `CORS_ORIGINS` list and set `PUBLIC_APP_URL=https://localhost:8443` so alert
+> links open the correct UI. Syslog still uses port 514 by default.
 
 > **LAN or VM access:** Caddy binds to `127.0.0.1` by default so a laptop is not
 > exposed to the network. To reach the UI/API from another machine, set
@@ -173,6 +176,30 @@ Check that `alembic current` reports `(head)` before restarting the app.
  | viewerA@demo.local | (see seed output) | VIEWER | demoa |
  | viewerB@demo.local | (see seed output) | VIEWER | demob |
  
+## Demo webhook delivery
+
+Set `ALERT_WEBHOOK_URL` once in the root `.env`. Compose passes it to `backend`,
+`ingest`, and `worker`. An alert can be created during ingestion or during the
+worker's periodic sweep, so keep the destination consistent across all three.
+
+```dotenv
+ALERT_WEBHOOK_URL=http://webhook-receiver:8000/webhook
+```
+
+Recreate the services so they pick up the new value. With the demo data seeded,
+run `make demo` to trigger the brute-force rule. Check Alert Triage for the alert,
+then query the receiver to see the actual webhook payload:
+
+```bash
+docker compose -p lms_local -f docker-compose.yml up -d backend ingest worker webhook-receiver
+make demo
+curl -fsS http://127.0.0.1:8008/alerts
+```
+
+The built-in receiver is for the local demo and holds deliveries in memory.
+If you changed `WEBHOOK_PORT`, use that host port in the `curl` command. Keep
+port `8000` in `ALERT_WEBHOOK_URL` for the container-to-container connection.
+
 ## Access URLs
 
 After startup:
