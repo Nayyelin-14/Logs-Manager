@@ -78,30 +78,9 @@ forwarding via HTTPS requires an external forwarder. After deploy:
 3. Verify the event appears in the dashboard via `GET /api/events`
 4. Confirm the `source` field is set correctly (e.g., `firewall`, `network`)
 
-## OAuth 7-Day Refresh Token
+## OAuth Status (Already Complete)
 
-If Gmail is still in "Testing" publishing status, refresh tokens expire after 7 days.
-Before deploying to SaaS:
-
-### Exact OAuth Publishing Steps
-
-1. Go to Google Cloud Console → APIs & Services → OAuth consent screen
-2. Change Publishing status from "Testing" to "In production"
-   - Click "Publish app" button
-   - Confirm the publication
-3. After publishing, re-authorize to get a new long-lived refresh token:
-   ```bash
-   cd /home/nay/projects/logs/Logs-Manager/backend
-   # Do NOT delete config/gmail_token.json before obtaining a replacement
-   .venv/bin/python3 scripts/gmail_authorize.py
-   ```
-   - Visit the authorization URL in your browser
-   - Complete the consent flow
-   - New refresh token saved to `config/gmail_token.json`
-4. Update `GMAIL_REFRESH_TOKEN` in Render dashboard with the new token
-5. Do NOT delete the current working token before obtaining a replacement
-
-**Note:** Tokens issued while in Testing mode keep their 7-day expiry even after switching to production. You must re-authorize to get a long-lived token.
+Gmail Cloud Console app is published to **"In production"**. Refresh token is long-lived and verified. No further OAuth action required.
 
 **No broader Gmail permissions needed** — `gmail.send` scope is sufficient and already configured.
 

@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379"
 
 
+    # Redis key prefix to isolate environments sharing one Upstash instance.
+    # local -> lms_local:, saas -> lms_saas:, appliance -> lms_appliance:
+    REDIS_KEY_PREFIX: str = "lms_local:"
+
+
     ACCESS_TOKEN_SECRET: str
     REFRESH_TOKEN_SECRET: str
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
@@ -154,6 +159,15 @@ class Settings(BaseSettings):
         for pattern in placeholder_patterns:
             if pattern in v.lower():
                 raise ValueError(f"Environment variable appears to contain placeholder: {pattern}")
+        return v
+
+
+    @field_validator("REDIS_KEY_PREFIX", mode="after")
+    @classmethod
+    def default_redis_prefix(cls, v: str, info) -> str:
+        if not v:
+            mode = (info.data.get("DEPLOYMENT_MODE") or "local").lower()
+            return f"lms_{mode}:"
         return v
 
     @field_validator("ACCESS_TOKEN_SECRET", "REFRESH_TOKEN_SECRET", mode="before")

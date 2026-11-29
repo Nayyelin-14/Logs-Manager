@@ -5,6 +5,7 @@ from arq import create_pool
 from arq.connections import RedisSettings
 from app.core.config import get_settings
 settings = get_settings()
+REDIS_PREFIX = settings.REDIS_KEY_PREFIX or "lms_local:"
 async def get_redis_pool():
     return await create_pool(RedisSettings.from_dsn(settings.REDIS_URL))
 
@@ -31,14 +32,14 @@ async def enqueue_alert_email(
         description=description,
         severity=severity,
         alert_id=alert_id,
-        _job_id=f"ALERT:{tenant}:{alert_id or int(time.time())}",
-        _queue_name="email_queue",
+        _job_id=f"{REDIS_PREFIX}ALERT:{tenant}:{alert_id or int(time.time())}",
+        _queue_name=f"{REDIS_PREFIX}email_queue",
     )
 async def enqueue_cache_invalidation(pattern: str, queue: str = "cache_invalidation") -> Any:
     pool = await get_redis_pool()
     return await pool.enqueue_job(
         "invalidate_cache",
         pattern=pattern,
-        _job_id=f"cache:{pattern}:{int(time.time())}",
-        _queue_name=queue,
+        _job_id=f"{REDIS_PREFIX}cache:{pattern}:{int(time.time())}",
+        _queue_name=f"{REDIS_PREFIX}{queue}",
     )

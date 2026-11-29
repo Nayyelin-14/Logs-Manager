@@ -48,7 +48,7 @@
 | 30 | TLS / HTTPS | curl https://localhost:8443/health | 200, valid TLS | Not tested on localhost (Caddy on different ports) | NOT TESTED | NOT TESTED | PASS | TLS cert from Caddy local CA | Production needs public cert |
 | 31 | Browser workflows | Login → dashboard → events via HTTPS | All pages accessible | Verified via curl (not actual browser) | NOT TESTED | NOT TESTED | PARTIAL | Full HTTPS flow verified via curl | Real browser testing needed |
 | 32 | Tenant-specific dashboard | Dashboard with tenant=demob | demoa stats only | Not explicitly tested on localhost | PARTIAL | NOT TESTED | PASS | totalEvents=497, tenant=demoa (Appliance only) | Localhost + SaaS pending |
-| 33 | Notification recipient isolation | Alert emails per tenant | Tenant-scoped recipients | demoa→yelinnay4@gmail.com | PASS | PASS | PASS | Tenant alert_emails stored and resolved per tenant | None |
+| 33 | Notification recipient isolation | Alert emails per tenant | Tenant-scoped recipients | demoa→[REDACTED recipient] | PASS | PASS | PASS | Tenant alert_emails stored and resolved per tenant | None |
 | 34 | CSRF protection | State-changing request without/incorrect/valid CSRF token | 403/403/200 | 403/403/200 | PASS | PASS | PASS | Double-submit CSRF verified | None |
 
 ## Summary by Environment (recalculated from matrix rows)
@@ -93,18 +93,15 @@ The original report claimed "ViewerA (demoa) querying demob gets demoa's data" w
 
 **Deployed:** `https://nayyelin-logs-api.onrender.com` — health `/health` returns 200 with database connected; `/ready` returns 200 with database + Redis connected.
 
-**PASS:** HTTP ingestion (/api/ingest), email notifications (Gmail, status=sent), Discord notifications (webhook, status=sent), authentication (admin + viewerA + viewerB all 200), missing authentication (401), viewer RBAC read (demoa only), viewer RBAC cross-tenant (0 demob rows), viewer RBAC write rules (403), unauthenticated access (401), Redis caching (health check connected), notification recipient identification (yelinnay4@gmail.com), CSRF protection (403/403/200).
+**PASS:** HTTP ingestion (/api/ingest), email notifications (Gmail, status=sent), Discord notifications (webhook, status=sent), authentication (admin + viewerA + viewerB all 200), missing authentication (401), viewer RBAC read (demoa only), viewer RBAC cross-tenant (0 demob rows), viewer RBAC write rules (403), unauthenticated access (401), Redis caching (health check connected), notification recipient identification ([REDACTED recipient]), CSRF protection (403/403/200).
 
 **NOT TESTED:** Invalid credentials, logout, token refresh, viewer RBAC alert status, tenant-bound admin RBAC, direct object access, seven-day retention, TLS/HTTPS, browser workflows, tenant-specific dashboard, 7 log sources dashboard, log normalization, DB persistence query, search/filtering, dashboard statistics, alert threshold, alert deduplication, alert cooldown, notification recovery, SaaS Syslog forwarding.
 
 **N/A:** Native UDP Syslog, Native TCP Syslog, SaaS Syslog forwarding.
 
-### OAuth 7-Day Refresh Token
+### OAuth Status
 
-Gmail Cloud Console project is in "Testing" publishing status → refresh tokens expire after 7 days. To resolve:
-1. Publish app to "In production" in Google Cloud Console
-2. Re-authorize to obtain long-lived refresh token
-3. Do NOT delete current working token before obtaining replacement
+Gmail Cloud Console app is published to **"In production"**. Refresh token is long-lived (no 7-day expiry). Gmail API notification delivery verified on both Localhost and Render SaaS.
 
 ## Files Created/Modified
 
