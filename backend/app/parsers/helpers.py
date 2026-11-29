@@ -1,3 +1,4 @@
+import re
 from typing import Any, Dict, List, Optional, TypedDict
 
 
@@ -46,6 +47,25 @@ class SecurityEventInput(TypedDict, total=False):
 
 def as_record(value: Any) -> Optional[Dict[str, Any]]:
     return value if isinstance(value, dict) and not isinstance(value, list) else None
+
+
+_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+
+
+def normalize_event_type_name(value: Any) -> str:
+    """Return one storage/display form for an event type.
+
+    Parsers previously stored vendor spellings verbatim (``LogonFailed``,
+    ``malware_detected``, ``CreateUser``), so the same semantic event could
+    appear under several names. Canonical storage form is lower snake case;
+    the vendor spelling is preserved in ``original_event_type`` and ``raw``.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return "unknown"
+    text = _CAMEL_BOUNDARY.sub("_", text)
+    text = re.sub(r"[^A-Za-z0-9]+", "_", text)
+    return re.sub(r"_+", "_", text).strip("_").lower() or "unknown"
 
 
 def pick(source: Any, paths: List[str]) -> Any:
@@ -130,6 +150,23 @@ def safe_tags(value: Any) -> List[str]:
     if isinstance(value, list):
         return [str(tag) for tag in value]
     return []
+
+
+def explicit_outcome(event: Any, payload: Any = None) -> Optional[str]:
+    """Return a caller-supplied outcome when it is one of the known values.
+
+    The UI exposes an explicit outcome override for events whose status field
+    is ambiguous. Parsers fall back to :func:`determine_outcome` when this
+    returns ``None``.
+    """
+    value = safe_string(pick(event, ["outcome", "Outcome"]))
+    if not value and payload is not None:
+        value = safe_string(pick(payload, ["outcome", "Outcome"]))
+    if value:
+        normalized = value.strip().lower()
+        if normalized in ("success", "failure", "unknown"):
+            return normalized
+    return None
 
 
 def get_firewall_event_type(action: Any) -> str:

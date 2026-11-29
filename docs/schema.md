@@ -127,6 +127,27 @@ This document describes the common normalized event schema used across all log s
 | `action` (derived) | `action` | 4624 → login, 4625 → login, 4634 → logout |
 | `outcome` (derived) | `outcome` | 4624 → success, 4625 → failure |
 
+## UI Ingestion Coverage
+
+The **Ingest Event** form exposes every normalized field through the common
+schema and adds source-specific inputs:
+
+- Shared: timestamp (UTC), description, explicit outcome override, tags.
+- Firewall: action, src/dst IP and port, protocol, priority, host, rule name/ID.
+- Network: event type, interface, MAC, src/dst IP and port, priority.
+- API: event type/subtype, user, IPs/ports, protocol, action, URL, HTTP method
+  and status, rule name.
+- CrowdStrike: detection type, host, user, process, SHA256, action.
+- AWS: CloudTrail event name, account ID, region, service, principal, status,
+  raw payload.
+- M365: operation, user, result status, workload, client IP, action.
+- AD: event ID, user, computer, source IP, logon type, status, action.
+
+`sha256`, `interface`, and `mac` have no dedicated SQL columns; they are kept
+in `raw` and also appended to `_tags` (`sha256:…`, `interface:…`, `mac:…`) so
+they remain searchable. An explicit outcome in the form overrides the
+status/event-type inference in every parser.
+
 ## ID Generation
 
 The `id` field is a deterministic SHA256 hash computed as:

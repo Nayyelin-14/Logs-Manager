@@ -8,11 +8,12 @@ from typing import Optional, List, Dict, Any
 from app.core.database import get_session
 from app.core.dependencies import get_current_user, get_effective_tenant
 from app.core.security import TokenPayload
-from app.core.tenancy import resolve_read_tenant
+from app.core.tenancy import is_platform_admin, resolve_read_tenant
 from app.api.routes.search import VALID_SOURCES
 from app.models.events import Event
 from app.models.alert import Alert, AlertRule
 from app.models.tenant import Tenant
+from app.services.stats_service import dashboard_range_days
 
 router = APIRouter()
 
@@ -69,7 +70,7 @@ async def get_dashboard_stats(
 
     source = _validate_source(source)
     tenant = resolve_read_tenant(current_user, tenant)
-    range_days = {"1d": 1, "3d": 3, "7d": 7, "30d": 30}.get(range, 7)
+    range_days = dashboard_range_days(range)
 
     end_date = datetime.now(timezone.utc)
     start_date = end_date - timedelta(days=range_days)
@@ -121,7 +122,7 @@ async def get_dashboard_stats(
     events_by_source = await session.execute(
         select(
             Event.tenant,
-            func.date_trunc(bucket_unit, Event.ts).label("day"),
+            func.date_trunc(bucket_unit, Event.ts, "UTC").label("day"),
             Event.source,
             func.count().label("count"),
         )
@@ -176,7 +177,7 @@ async def get_dashboard_stats(
     alerts_by_day = await session.execute(
         select(
             Alert.tenant,
-            func.date_trunc(bucket_unit, Alert.triggered_at).label("day"),
+            func.date_trunc(bucket_unit, Alert.triggered_at, "UTC").label("day"),
             func.count().label("count"),
         )
         .where(*alert_conditions)
@@ -187,7 +188,7 @@ async def get_dashboard_stats(
 
     alerts_rule_by_day = await session.execute(
         select(
-            func.date_trunc(bucket_unit, Alert.triggered_at).label("day"),
+            func.date_trunc(bucket_unit, Alert.triggered_at, "UTC").label("day"),
             AlertRule.name.label("rule_name"),
             func.count().label("count"),
         )
@@ -198,23 +199,39 @@ async def get_dashboard_stats(
         .order_by("day", "rule_name")
     )
 
-    rule_counts = await session.execute(
-        select(AlertRule.enabled, func.count().label("count"))
-        .where(AlertRule.tenant == tenant if tenant else True)
-        .group_by(AlertRule.enabled)
-    )
+    # Admin-only: rule counts for the Detection Engine status panel
+    if is_platform_admin(current_user):
+        rule_counts = await session.execute(
+            select(AlertRule.enabled, func.count().label("count"))
+            .where(AlertRule.tenant == tenant if tenant else True)
+            .group_by(AlertRule.enabled)
+        )
+        rule_counts_list = [{"enabled": row[0], "count": row[1]} for row in rule_counts]
 
-    if tenant:
-        tenant_rows = [(tenant,)]
+        rules_created = await session.execute(
+            select(func.count())
+            .select_from(AlertRule)
+            .where(AlertRule.created_at.between(start_date, end_date))
+            .where(AlertRule.tenant == tenant if tenant else True)
+        )
+        rules_created_count = rules_created.scalar() or 0
     else:
-        # Platform admins can switch between every provisioned tenant, even one
-        # with no events in the selected window.
+        # Viewers see no rule counts - they cannot manage rules
+        rule_counts_list = []
+        rules_created_count = 0
+
+    if is_platform_admin(current_user):
+        # Always expose the full tenant list so the scope selector does not
+        # collapse to the currently selected tenant. A tenant-bound account
+        # only ever sees its own tenant and never learns other tenant names.
         tenant_result = await session.execute(
             select(Tenant.name)
             .where(Tenant.is_active == True)  # noqa: E712
             .order_by(Tenant.name)
         )
         tenant_rows = [(row[0],) for row in tenant_result if row[0]]
+    else:
+        tenant_rows = [(tenant,)] if tenant else []
 
     return {
         "totalEvents": total_events.scalar() or 0,
@@ -265,9 +282,12 @@ async def get_dashboard_stats(
         "eventsByTenant": [{"tenant": row[0], "count": row[1]} for row in events_by_tenant],
         "alertCountsByStatus": [{"status": row[0], "count": row[1]} for row in alert_counts_by_status],
         "alertCountsBySeverity": [{"severity": row[0], "count": row[1]} for row in alert_counts_by_severity],
-        "ruleCountsByEnabled": [{"enabled": row[0], "count": row[1]} for row in rule_counts],
+        "ruleCountsByEnabled": rule_counts_list,
+        "rulesCreated": rules_created_count,
         "tenants": [{"tenant": t[0]} for t in tenant_rows],
         "bucket": bucket_unit,
+        "windowStart": start_date.isoformat(),
+        "windowEnd": end_date.isoformat(),
         "range": range,
         "tenant": tenant or "all",
     }

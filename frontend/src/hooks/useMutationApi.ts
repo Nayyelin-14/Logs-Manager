@@ -2,13 +2,13 @@
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { adminApi } from "../api";
+import { apiErrorMessage } from "../api/errorMessage";
 
 type IngestResponse = {
   success: boolean;
   eventId: string;
   message: string;
   event: any;
-  alertTriggered: boolean;
   alerts: any[];
 };
 
@@ -49,18 +49,16 @@ export function useAppMutation<
 
       toast.success(msg);
 
-      if (successData?.alertTriggered && successData.alerts?.length) {
+      if (Array.isArray(successData?.alerts) && successData.alerts.length > 0) {
         toast.warning(
           `Alert triggered: ${
             successData.alerts[0]?.title || "Check alerts for details"
           }`
         );
-      } else if (successData?.alertTriggered) {
-        toast.warning(`Alert triggered: Check alerts for details`);
       }
     },
     onError: (err: any) => {
-      toast.error(err?.response?.data?.message || errorMessage);
+      toast.error(apiErrorMessage(err?.response?.data, errorMessage));
     },
   });
 

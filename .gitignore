@@ -7,6 +7,8 @@ coverage/
 .env
 .env.*
 !.env.example
+!.env.render.example
+!.env.vercel.example
 !.env.*.example
 .seed-keys.local
 
@@ -32,4 +34,15 @@ _review/REPORT.md
 _fixes
 _review
 .vercel
-.env*
+# .env* at the end catches .env.render.example and .env.vercel.example,
+# so we explicitly ignore only the patterns we want
+.env
+.env.*
+!.env.example
+!.env.render.example
+!.env.vercel.example
+!.env.*.example
+.env.example.render
+.env.example.vercel
+.env.*.render.example
+.env.*.vercel.example

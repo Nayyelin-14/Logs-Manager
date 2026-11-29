@@ -4,6 +4,7 @@ import { Bell, Menu, Plus, Search, Sun } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { useSecurityEventFilterStore } from "@/store/filterStore";
+import { useUserStore } from "@/store/userStore";
 import UserMenu from "./UserMenu";
 
 type AppTopbarProps = {
@@ -25,6 +26,9 @@ const getPageMeta = (pathname: string, hash: string): PageMeta => {
     }
     if (hash === "#logs") {
       return { section: "Operations", title: "Event Stream" };
+    }
+    if (hash === "#alerts") {
+      return { section: "Detection & Response", title: "Alert Triage" };
     }
     return { section: "Platform / Management", title: "Administration" };
   }
@@ -57,6 +61,7 @@ const AppTopbar = ({ onMenuClick }: AppTopbarProps) => {
   const searchRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
   const updateFilter = useSecurityEventFilterStore((state) => state.updateFilter);
+  const user = useUserStore((state) => state.user);
 
   const meta = getPageMeta(location.pathname, location.hash);
   const pathLabel = location.pathname === "/" ? "/admin" : location.pathname;
@@ -145,13 +150,15 @@ const AppTopbar = ({ onMenuClick }: AppTopbarProps) => {
             </Link>
           </div>
 
-          <Link
-            to="/rules"
-            className="flex h-9 items-center gap-1.5 rounded-xl bg-brand px-3.5 text-xs font-medium text-white shadow-lg shadow-brand/20 transition-all hover:brightness-110 active:scale-[0.98]"
-          >
-            <Plus className="size-3.5" />
-            <span className="hidden sm:inline">Create</span>
-          </Link>
+          {user?.role === "ADMIN" && (
+            <Link
+              to="/rules"
+              className="flex h-9 items-center gap-1.5 rounded-xl bg-brand px-3.5 text-xs font-medium text-white shadow-lg shadow-brand/20 transition-all hover:brightness-110 active:scale-[0.98]"
+            >
+              <Plus className="size-3.5" />
+              <span className="hidden sm:inline">Create</span>
+            </Link>
+          )}
 
           <UserMenu />
         </div>

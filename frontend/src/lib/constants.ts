@@ -13,7 +13,7 @@ export const statusOptions = [
   { value: "FREEZE", label: "Freeze" },
 ];
 export const severityOptions = [
-  { value: "", label: "All Severities" },
+  { value: "all", label: "All Severities" },
   { value: "low", label: "Low" },
   { value: "medium", label: "Medium" },
   { value: "high", label: "High" },

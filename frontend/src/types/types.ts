@@ -57,9 +57,12 @@ export interface DashboardStats {
   alertCountsByStatus: { status: string; count: number }[];
   alertCountsBySeverity: { severity: string; count: number }[];
   ruleCountsByEnabled: { enabled: boolean; count: number }[];
+  rulesCreated?: number;
   sources: SourceData[];
   recentAlert: AlertTableProps[];
   bucket?: "hour" | "day";
+  windowStart?: string;
+  windowEnd?: string;
 }
 export interface PaginatedAlertsResponse {
   alerts: (AlertTableProps & { description: string; eventIds: string[]; rule: { name: string; description: string | null } })[];
@@ -75,14 +78,39 @@ export interface LogTypes {
   id: string;
   timestamp: string;
   eventType: string;
+  eventSubtype?: string | null;
   user: string | null;
   srcIp: string | null;
+  srcPort?: number | null;
+  dstIp?: string | null;
+  dstPort?: number | null;
   description: string | null;
   severity: number | null;
   tenant: string | null;
   action: string | null;
+  actionDetail?: string | null;
+  outcome?: string | null;
   source: string | null;
   severityLevel: string | null;
+  vendor?: string | null;
+  product?: string | null;
+  host?: string | null;
+  process?: string | null;
+  protocol?: string | null;
+  url?: string | null;
+  httpMethod?: string | null;
+  statusCode?: number | null;
+  ruleName?: string | null;
+  ruleId?: string | null;
+  cloudAccountId?: string | null;
+  cloudRegion?: string | null;
+  cloudService?: string | null;
+  eventId?: number | null;
+  logonType?: number | null;
+  priority?: number | null;
+  sha256?: string | null;
+  tags?: string[];
+  raw?: Record<string, unknown>;
 }
 export interface AlertConditionType {
   type: "event_type" | "field_value" | "repeated_failures" | "threshold_count" | "severity_min";
@@ -126,6 +154,8 @@ export interface SecurityEventFilters {
   tenant: string | null;
   user: string | null;
   srcIp: string | null;
+  event_id: string | null;
+  event_ids: string[] | null;
 }
 export interface RulesFilters {
   date: string;

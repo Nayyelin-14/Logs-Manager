@@ -3,7 +3,7 @@ from app.models.enums import Source, Action
 from app.parsers.helpers import (
     as_record, pick, safe_string, safe_number, safe_severity, safe_timestamp, safe_tags,
     get_firewall_event_type, map_aws_verb, map_m365_action, map_ad_event_type, map_ad_action,
-    SecurityEventInput, determine_outcome,
+    SecurityEventInput, determine_outcome, explicit_outcome,
 )
 from app.parsers.canonical import resolve_canonical_event_type
 
@@ -19,9 +19,19 @@ def normalize_m365(event: Dict[str, Any]) -> Dict[str, Any]:
         safe_string(pick(event, ["status", "result"])) or
         safe_string(pick(payload, ["ResultStatus", "result_status", "Status", "status", "Result", "result"]))
     ) or "undefined"
-    action = map_m365_action(original_event_type)
+    action = (
+        safe_string(pick(event, ["action", "Action"])).upper()
+        if safe_string(pick(event, ["action", "Action"]))
+        else map_m365_action(original_event_type)
+    )
+    workload = safe_string(pick(event, ["workload", "product"])) or safe_string(
+        pick(payload, ["Workload", "workload", "Service", "service"])
+    )
+    tags = safe_tags(event.get("tags"))
+    if workload:
+        tags.append(f"workload:{workload}")
 
-    outcome = determine_outcome(
+    outcome = explicit_outcome(event, payload) or determine_outcome(
         event_type=original_event_type,
         canonical_event_type=canonical_event_type,
         status=result,
@@ -50,9 +60,7 @@ def normalize_m365(event: Dict[str, Any]) -> Dict[str, Any]:
         "severity": safe_severity(pick(event, ["severity"])) or (result and result.lower() in ["fail", "error", "denied"] and 5 or 2),
         "status": result,
         "outcome": outcome,
-        "product": safe_string(pick(event, ["workload", "product"])) or safe_string(
-            pick(payload, ["Workload", "workload", "Service", "service"])
-        ),
+        "product": workload,
         "vendor": "microsoft",
         "description": safe_string(
             pick(event, ["description", "message"]) or pick(payload, [
@@ -66,7 +74,7 @@ def normalize_m365(event: Dict[str, Any]) -> Dict[str, Any]:
                 "TimeCreated", "time_created"
             ])
         ),
-        "tags": safe_tags(event.get("tags")),
+        "tags": tags,
     }
 
 
@@ -92,7 +100,7 @@ def normalize_ad(event: Dict[str, Any]) -> Dict[str, Any]:
     )
     result = safe_string(pick(event, ["status"]) or pick(payload, ["Status", "status", "Result", "result", "Outcome"]))
 
-    outcome = determine_outcome(
+    outcome = explicit_outcome(event, payload) or determine_outcome(
         event_type=original_event_type,
         canonical_event_type=canonical_event_type,
         status=result,

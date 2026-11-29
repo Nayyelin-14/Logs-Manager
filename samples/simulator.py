@@ -18,8 +18,8 @@ except ImportError:
     sys.exit(1)
 
 TENANT_IPS = {
-    "demoA": ["203.0.113.10", "203.0.113.11", "203.0.113.12", "203.0.113.77"],
-    "demoB": ["198.51.100.10", "198.51.100.11", "198.51.100.23"],
+    "demoa": ["203.0.113.10", "203.0.113.11", "203.0.113.12", "203.0.113.77"],
+    "demob": ["198.51.100.10", "198.51.100.11", "198.51.100.23"],
 }
 BRUTE_FORCE_IP = "203.0.113.77"
 _SEQ = itertools.count(1)
@@ -239,7 +239,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Log simulator for Logs Manager demo")
     parser.add_argument("--rate", type=float, default=5.0, help="Events per second")
     parser.add_argument("--duration", type=int, default=60, help="Duration in seconds")
-    parser.add_argument("--tenants", type=str, default="demoA,demoB", help="Comma-separated tenants")
+    parser.add_argument("--tenants", type=str, default="demoa,demob", help="Comma-separated tenants")
     parser.add_argument("--scenario", type=str, choices=["normal", "bruteforce"], default="normal")
     parser.add_argument("--url", type=str, default="http://localhost:4500", help="Backend API URL")
     parser.add_argument("--api-key", type=str, default="ingest-key-dev", help="Ingest API key")

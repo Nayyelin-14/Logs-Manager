@@ -80,21 +80,39 @@ def _event_payload(log: Event) -> dict:
         "id": log.id,
         "timestamp": _iso_utc(log.ts),
         "eventType": log.event_type,
+        "eventSubtype": log.event_subtype,
         "user": log.user_name,
         "srcIp": log.src_ip,
+        "srcPort": log.src_port,
         "dstIp": log.dst_ip,
-        "description": log.raw.get("description") if isinstance(log.raw, dict) else None,
+        "dstPort": log.dst_port,
+        "description": log.description
+        or (log.raw.get("description") if isinstance(log.raw, dict) else None),
         "severity": log.severity,
         "severityLevel": _severity_level(log.severity),
         "tenant": log.tenant,
         "action": log.action if isinstance(log.action, str) else (log.action.value if log.action else None),
+        "actionDetail": log.action_detail,
+        "outcome": log.outcome if isinstance(log.outcome, str) else (log.outcome.value if log.outcome else None),
         "source": log.source if isinstance(log.source, str) else (log.source.value if log.source else None),
+        "vendor": log.vendor,
+        "product": log.product,
         "host": log.host,
         "process": log.process,
         "protocol": log.protocol,
+        "url": log.url,
+        "httpMethod": log.http_method,
         "statusCode": log.status_code,
+        "ruleName": log.rule_name,
+        "ruleId": log.rule_id,
+        "cloudAccountId": log.cloud_account_id,
+        "cloudRegion": log.cloud_region,
+        "cloudService": log.cloud_service,
+        "eventId": log.event_id,
+        "logonType": log.logon_type,
         "priority": log.raw.get("priority") if isinstance(log.raw, dict) else None,
         "sha256": log.raw.get("sha256") if isinstance(log.raw, dict) else None,
+        "tags": log._tags or [],
         "raw": log.raw,
         "createdAt": _iso_utc(log.ingested_at),
     }
@@ -170,6 +188,10 @@ class LogFilters(BaseModel):
     cursor: Optional[str] = None
     sort_by: str = "ts"
     sort_order: str = "desc"
+    # event_id filter for linking alerts to events (single ID)
+    event_id: Optional[str] = None
+    # event_ids filter for linking alerts to events (multiple IDs)
+    event_ids: Optional[List[str]] = None
 
 
 class PaginatedLogsResponse(BaseModel):
@@ -187,9 +209,17 @@ async def search_logs(
         alias="from",
         description="Inclusive start of the time window (ISO-8601).",
     ),
+    event_id: Optional[str] = Query(None, description="Single event ID filter"),
+    event_ids: Optional[List[str]] = Query(None, description="Multiple event IDs filter"),
     session: AsyncSession = Depends(get_session),
     current_user: "TokenPayload" = Depends(get_current_user),
 ):
+    # Override Pydantic model values with explicit Query parameters for event_id/event_ids
+    # This ensures proper FastAPI list parameter handling
+    if event_id:
+        filters.event_id = event_id
+    if event_ids:
+        filters.event_ids = event_ids
     requested_tenant = (filters.tenant or "").strip()
     tenant = _effective_tenant(current_user, requested_tenant)
 
@@ -213,7 +243,16 @@ async def search_logs(
 
     event_type = filters.event_type or filters.eventType
     if event_type and str(event_type).strip():
-        conditions.append(func.lower(Event.event_type) == str(event_type).strip().lower())
+        # Match like alert rules do: ignore case and separators so the UI
+        # filter finds both new canonical values (``logon_failed``) and legacy
+        # vendor spellings already stored in the table (``LogonFailed``).
+        wanted = (
+            str(event_type).strip().lower().replace("_", "").replace("-", "")
+        )
+        conditions.append(
+            func.lower(func.replace(func.replace(Event.event_type, "_", ""), "-", ""))
+            == wanted
+        )
 
     if filters.severity and str(filters.severity).strip():
         sev = str(filters.severity).strip().lower()
@@ -273,6 +312,12 @@ async def search_logs(
                 Event.rule_name.ilike(search_term),
             )
         )
+
+    # Event ID filter: single ID or multiple IDs
+    if filters.event_id:
+        conditions.append(Event.id == filters.event_id)
+    elif filters.event_ids:
+        conditions.append(Event.id.in_(filters.event_ids))
 
     sort_by = filters.sort_by if filters.sort_by in SORTABLE_FIELDS else "ts"
     sort_column = getattr(Event, sort_by, Event.ts)

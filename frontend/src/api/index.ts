@@ -33,7 +33,7 @@ API.interceptors.request.use(attachCsrfToken);
 API.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    if (error.response?.status === 401 && error.config?.url !== "auth/login") {
       window.location.href = `/login?redirect=${encodeURIComponent(
         window.location.pathname
       )}`;

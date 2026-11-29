@@ -14,7 +14,7 @@ and authenticate with the tenant API key from `INGEST_API_KEY` in the
 `X-API-Key` header. The tenant always comes from that key; do not put a
 different tenant in the body.
 
-## Option A: Vector (recommended)
+## Option A: Vector (supported forwarder)
 
 ```bash
 INGEST_API_KEY='<tenant key>' \
@@ -67,14 +67,17 @@ Response semantics:
 | `500` | Unexpected server failure; retry is safe. |
 | `400/401/403/413` | Permanent request/auth/limit problem. Do not retry unchanged. |
 
-## Option B: rsyslog (`omhttp`)
+## Option B: rsyslog (`omhttp`, untested reference)
+
+Vector is the supported forwarder. Treat `rsyslog-https.conf` as an untested
+reference and validate it with `rsyslogd -N1` on a build that ships `omhttp`.
 
 1. Copy `rsyslog-https.conf` to `/etc/rsyslog.d/60-logs-manager-https.conf`.
 2. Replace `<project>` with your Vercel project.
 3. Export `INGEST_API_KEY` in the rsyslog service environment (systemd
-   `Environment=` or `/etc/default/rsyslog`). The config reads it with
-   `getenv()`, not `${...}`.
-4. Restart rsyslog.
+   `Environment=` or `/etc/default/rsyslog`). The header value uses rsyslog's
+   backtick environment expansion.
+4. Validate the installation's config before restarting rsyslog.
 
 `omhttp` posts one JSON document per message, built from `%rawmsg%` so the
 original PRI/timestamp/hostname survive. It retries transport errors, 429 and

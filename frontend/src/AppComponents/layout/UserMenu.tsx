@@ -52,7 +52,7 @@ const UserMenu = () => {
         <div className="flex flex-col gap-2 px-3 py-2.5">
           <div className="flex items-center gap-2 text-[10px] text-ink-muted">
             <ShieldCheck className="size-3.5 shrink-0 text-brand" />
-            <span>{role === "ADMIN" ? "Administrator" : "Member"}</span>
+            <span>{role === "ADMIN" ? "Administrator" : "User"}</span>
           </div>
           <div className="flex items-center gap-2 text-[10px] text-ink-muted">
             <span className="size-1.5 shrink-0 rounded-full bg-signal" />

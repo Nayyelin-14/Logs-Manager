@@ -22,11 +22,14 @@ import {
 const DashBoard = () => {
   const [params, setParams] = useSearchParams();
   const tenant = params.get("tenant") || "all";
-  
-  // Fetch all tenants for dropdown (always use "all")
-  const { data: allTenantsData } = useSuspenseQuery(DataCountQuery("all"));
-  const allTenants = allTenantsData?.data?.tenants ?? [];
-  
+
+  // Fetch all tenants for dropdown, filter out any with empty names
+  const allTenantsData = useSuspenseQuery(DataCountQuery("all"));
+  const tenants: { tenant: string }[] = allTenantsData.data?.tenants ?? [];
+  const tenantNames = tenants
+    .filter((item) => item?.tenant && String(item.tenant).trim() !== "")
+    .map((item) => item.tenant);
+
   // Fetch counts for current tenant filter
   const { data: dataCount } = useSuspenseQuery(DataCountQuery(tenant));
   const counts = dataCount?.data;
@@ -79,7 +82,7 @@ const DashBoard = () => {
   const destinations = [
     {
       title: "Event Stream & Logs",
-      description: "Search, filter, and inspect security events recorded for this scope.",
+      description: "Search, filter, and inspect security events.",
       icon: Database,
       href: `/logs${suffix}`,
       action: "Open event stream",
@@ -87,7 +90,7 @@ const DashBoard = () => {
     },
     {
       title: "Alert Triage",
-      description: "Review persisted detections, inspect event context, and resolve eligible alerts.",
+      description: "Review detections, inspect context, resolve alerts.",
       icon: BellRing,
       href: `/alerts${suffix}`,
       action: "Open alert triage",
@@ -95,7 +98,7 @@ const DashBoard = () => {
     },
     {
       title: "Detection Rules",
-      description: "Create, edit, enable, disable, and remove detection rules.",
+      description: "Create, edit, enable, disable, and remove rules.",
       icon: FileCog,
       href: `/rules${suffix}`,
       action: "Manage rules",
@@ -103,7 +106,7 @@ const DashBoard = () => {
     },
     {
       title: "Users & Access",
-      description: "Review workspace identities, create accounts, and remove users.",
+      description: "Review identities, create accounts, manage users.",
       icon: UsersRound,
       href: `/users${suffix}`,
       action: "Manage users",
@@ -114,7 +117,7 @@ const DashBoard = () => {
   return (
     <div className="space-y-5 lg:space-y-6">
       <section className="relative overflow-hidden rounded-2xl border border-border/50 bg-card p-5 sm:p-6">
-        <div className="pointer-events-none absolute -right-20 -top-28 size-72 rounded-full bg-brand/5 blur-3xl" />
+        <div className="pointer-events-none absolute -right-32 -top-32 size-80 rounded-full bg-brand/5 blur-3xl" />
         <div className="relative z-10 flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
           <div className="max-w-2xl">
             <div className="flex items-center gap-2 text-[10px] font-medium tracking-[0.09em] text-ink-muted uppercase">
@@ -122,12 +125,7 @@ const DashBoard = () => {
               <span className="text-border">/</span>
               <span className="text-brand">Control plane</span>
             </div>
-            <div className="mt-2 flex flex-wrap items-center gap-3">
-              <h1 className="text-2xl font-semibold tracking-tight text-ink sm:text-[28px]">Tenant Administration</h1>
-              <span className="inline-flex items-center gap-2 rounded-full border border-border/60 bg-surface-muted px-2.5 py-1 text-[10px] text-ink-muted">
-                <span className="size-1.5 rounded-full bg-chart-2" />Tenant scope applied
-              </span>
-            </div>
+            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink sm:text-[28px]">Tenant Administration</h1>
             <p className="mt-2 text-sm leading-6 text-ink-muted">A tenant-scoped control plane for reviewing events, alerts, detection rules, and workspace access.</p>
           </div>
 
@@ -139,7 +137,9 @@ const DashBoard = () => {
               </SelectTrigger>
               <SelectContent align="end">
                 <SelectItem value="all">All tenants</SelectItem>
-                {allTenants.map((item: { tenant: string }) => <SelectItem key={item.tenant} value={item.tenant}>{item.tenant}</SelectItem>)}
+                {tenantNames.map((name: string) => (
+                  <SelectItem key={name} value={name}>{name}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
             <p className="mt-1.5 text-[10px] text-ink-muted">Counts and destination links use {scopedTenant}.</p>
@@ -150,13 +150,13 @@ const DashBoard = () => {
       <section aria-label="Tenant record counts" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {metrics.map((metric) => {
           const Icon = metric.icon;
-          return <Link key={metric.label} to={metric.href} className="group flex min-h-36 flex-col justify-between rounded-2xl border border-border/50 bg-card p-4 transition-colors hover:border-border hover:bg-surface-muted/70 sm:p-5">
+          return <Link key={metric.label} to={metric.href} className="group flex min-h-32 flex-col justify-between rounded-2xl border border-border/50 bg-card p-4 transition-colors hover:border-border hover:bg-surface-muted/70 sm:p-5">
             <div className="flex items-center justify-between gap-3">
               <span className="flex min-w-0 items-center gap-2 text-[11px] font-medium text-ink-muted"><i className={`size-1.5 shrink-0 rounded-full ${metric.dot}`} />{metric.label}</span>
               <Icon className={`size-4 shrink-0 ${metric.tone}`} strokeWidth={1.8} />
             </div>
-            <div className="mt-5 flex items-end justify-between gap-3">
-              <div><p className="font-mono text-3xl font-semibold tracking-tight text-ink tabular-nums">{metric.value.toLocaleString()}</p><p className="mt-1 text-[10px] text-ink-muted">{metric.detail}</p></div>
+            <div className="mt-3 flex items-end justify-between gap-2">
+              <div><p className="font-mono text-2xl font-semibold tracking-tight text-ink tabular-nums">{metric.value.toLocaleString()}</p><p className="mt-1 text-[10px] text-ink-muted">{metric.detail}</p></div>
               <ArrowRight className="mb-1 size-4 shrink-0 text-ink-muted transition-transform group-hover:translate-x-0.5 group-hover:text-brand" />
             </div>
           </Link>;
@@ -164,27 +164,51 @@ const DashBoard = () => {
       </section>
 
       <section className="space-y-3">
-        <div className="flex flex-wrap items-end justify-between gap-2 px-1">
+        <div className="flex flex-wrap items-end justify-between gap-2">
           <div><p className="text-[10px] font-medium tracking-[0.08em] text-brand uppercase">Administration</p><h2 className="mt-1 text-base font-semibold text-ink">Control plane destinations</h2></div>
           <p className="text-xs text-ink-muted">Each view keeps the selected tenant scope.</p>
         </div>
         <div className="grid gap-4 md:grid-cols-2">
           {destinations.map((destination) => {
             const Icon = destination.icon;
-            return <Link key={destination.title} to={destination.href} className="group flex min-h-52 flex-col justify-between rounded-2xl border border-border/50 bg-card p-5 transition-colors hover:border-border hover:bg-surface-muted/50 sm:p-6">
-              <div>
+            return (
+              <Link
+                key={destination.title}
+                to={destination.href}
+                className="group flex flex-col rounded-2xl border border-border/50 bg-card p-4 text-sm transition-colors hover:border-border hover:bg-surface-muted/50 sm:p-5"
+              >
+                {/* Top row: Icon + badge */}
                 <div className="flex items-start justify-between">
-                  <span className="flex size-11 items-center justify-center rounded-xl bg-surface-muted text-ink transition-colors group-hover:text-brand"><Icon className={`size-5 ${destination.tone}`} strokeWidth={1.8} /></span>
-                  <span className="rounded-full bg-surface-muted px-2.5 py-1 text-[10px] text-ink-muted">{scopedTenant}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="flex size-10 items-center justify-center rounded-xl bg-surface-muted text-ink transition-colors group-hover:text-brand">
+                      <Icon className={`size-4 ${destination.tone}`} strokeWidth={1.8} />
+                    </span>
+                    <span className="rounded-full bg-surface-muted px-2.5 py-1 text-[10px] text-ink-muted">
+                      {scopedTenant}
+                    </span>
+                  </div>
                 </div>
-                <h3 className="mt-5 text-base font-semibold text-ink transition-colors group-hover:text-brand">{destination.title}</h3>
-                <p className="mt-1.5 max-w-lg text-xs leading-5 text-ink-muted">{destination.description}</p>
-              </div>
-              <div className="mt-6 flex items-center justify-between border-t border-border/60 pt-3.5">
-                <span className="text-[10px] text-ink-muted">Open scoped view</span>
-                <span className="inline-flex items-center gap-1.5 rounded-xl bg-surface-muted px-3 py-2 text-[11px] font-medium text-ink transition-colors group-hover:bg-brand group-hover:text-white">{destination.action}<ArrowRight className="size-3.5" /></span>
-              </div>
-            </Link>;
+
+                {/* Title */}
+                <h3 className="mt-3 text-base font-semibold text-ink transition-colors group-hover:text-brand">
+                  {destination.title}
+                </h3>
+
+                {/* Description */}
+                <p className="mt-1.5 max-w-xs text-xs leading-5 text-ink-muted">
+                  {destination.description}
+                </p>
+
+                {/* Action */}
+                <div className="mt-3 flex items-center justify-between border-t border-border/60 pt-2.5">
+                  <span className="text-[10px] text-ink-muted">Open</span>
+                  <span className="inline-flex items-center gap-1.5 rounded-xl bg-surface-muted px-3 py-1.5 text-[11px] font-medium text-ink transition-colors group-hover:bg-brand group-hover:text-white">
+                    {destination.action}
+                    <ArrowRight className="size-3" />
+                  </span>
+                </div>
+              </Link>
+            );
           })}
         </div>
       </section>

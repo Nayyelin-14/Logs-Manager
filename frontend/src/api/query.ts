@@ -1,5 +1,6 @@
 import { QueryClient } from "@tanstack/react-query";
 import { adminApi, API } from ".";
+import { appendFilterParam } from "./filterParams";
 import type {
   DashboardStats,
   PaginatedLogsResponse,
@@ -48,9 +49,7 @@ const fetchInfiniteUsersWithFilters = async ({
   if (filters) {
     const searchParams = new URLSearchParams();
     Object.entries(filters).forEach(([key, value]) => {
-      if (value !== null && value !== "") {
-        searchParams.append(key, String(value));
-      }
+      appendFilterParam(searchParams, key, value);
     });
     if (searchParams.toString()) {
       query += `&${searchParams.toString()}`;
@@ -80,21 +79,18 @@ export const fetchDashboardStats = async (
   range?: string,
   source?: string
 ): Promise<DashboardStats> => {
-  const dashboardParams = new URLSearchParams();
-  if (tenant) dashboardParams.append("tenant", tenant);
-  if (range) dashboardParams.append("range", range);
-  if (source && source !== "all") dashboardParams.append("source", source);
-
-  const summaryParams = new URLSearchParams();
-  if (tenant) summaryParams.append("tenant", tenant);
-  if (source && source !== "all") summaryParams.append("source", source);
+  const params = new URLSearchParams();
+  if (tenant) params.append("tenant", tenant);
+  if (range) params.append("range", range);
+  if (source && source !== "all") params.append("source", source);
+  const query = params.toString();
 
   // `/dashboard` carries the full aggregate contract; `/stats/summary` supplies
   // the workspace totals (failed logins, open alerts, active sources) that the
   // dashboard header and analytics page share.
   const [dashboardResponse, summaryResponse] = await Promise.all([
-    API.get(`/dashboard?${dashboardParams.toString()}`),
-    API.get(`/stats/summary?${summaryParams.toString()}`),
+    API.get(`/dashboard?${query}`),
+    API.get(`/stats/summary?${query}`),
   ]);
 
   const data = dashboardResponse.data ?? {};
@@ -179,8 +175,8 @@ const fetchInfiniteLogsWithFilters = async ({
     // The API stores normalized lowercase source values; the UI enum is
     // uppercase, so normalize here instead of relying on the server to guess.
     if (filters.source) searchParams.append("source", filters.source.toLowerCase());
-    if (filters.eventType) searchParams.append("event_type", filters.eventType);
-    if (filters.severity) searchParams.append("severity", filters.severity.toLowerCase());
+    appendFilterParam(searchParams, "event_type", filters.eventType);
+    appendFilterParam(searchParams, "severity", filters.severity?.toLowerCase());
     if (filters.user) searchParams.append("user", filters.user);
     if (filters.srcIp) searchParams.append("src_ip", filters.srcIp);
     if (filters.date) {
@@ -194,6 +190,12 @@ const fetchInfiniteLogsWithFilters = async ({
       }
     }
     if (filters.search) searchParams.append("q", filters.search);
+    if (filters.event_id) searchParams.append("event_id", filters.event_id);
+    if (filters.event_ids && filters.event_ids.length > 0) {
+      for (const id of filters.event_ids) {
+        searchParams.append("event_ids", id);
+      }
+    }
     if (searchParams.toString()) {
       query += `&${searchParams.toString()}`;
     }
@@ -222,12 +224,16 @@ export const AlertsInfiniteQuery = (filters: { tenant?: string; status?: string;
   queryFn: async ({ pageParam }: { pageParam: string | null }) => {
     const params = new URLSearchParams({ limit: "25" });
     if (pageParam) params.set("cursor", pageParam);
-    Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });
+    Object.entries(filters).forEach(([key, value]) => appendFilterParam(params, key, value));
     const response = await API.get(`get-alerts?${params.toString()}`);
     return response.data as PaginatedAlertsResponse;
   },
   initialPageParam: null as string | null,
   getNextPageParam: (page: PaginatedAlertsResponse) => page.newCursor ?? undefined,
+  // Triage is a live queue: poll so new detections appear without a manual
+  // refresh. The page shows the last successful update time next to this.
+  refetchInterval: 10000,
+  refetchOnWindowFocus: true,
 });
 
 export const invalidateUserQueries = async () => {
@@ -276,9 +282,7 @@ const fetchInfiniteRulesWithFilters = async ({
   if (filters) {
     const searchParams = new URLSearchParams();
     Object.entries(filters).forEach(([key, value]) => {
-      if (value !== null && value !== "") {
-        searchParams.append(key, String(value));
-      }
+      appendFilterParam(searchParams, key, value);
     });
     if (searchParams.toString()) {
       query += `&${searchParams.toString()}`;

@@ -46,11 +46,11 @@ Desktop/WSL2, or if another service already uses 514, use
 | `SYSLOG_DB_RETRY_BACKOFF_SECS` | 0.25 | Initial exponential backoff between retries |
 | `SYSLOG_MAX_INFLIGHT` | 1000 | Max concurrent in-flight UDP datagrams |
 | `INGEST_HEALTH_PORT` | 8090 | Loopback-only health endpoint port |
-| `SYSLOG_TENANT` | demoA | Tenant for all native Syslog messages |
+| `SYSLOG_TENANT` | demoa | Tenant for all native Syslog messages |
 | `SYSLOG_SOURCE` | firewall | Default source when the message has no `source=` |
 | `DATABASE_URL` | required | PostgreSQL connection string |
 | `REDIS_URL` | redis://redis:6379 | Redis for cache invalidation |
-| `INGEST_DEFAULT_TENANT` | demoA | Pipeline fallback tenant |
+| `INGEST_DEFAULT_TENANT` | demoa | Pipeline fallback tenant |
 
 ## Health check
 
@@ -97,7 +97,7 @@ docker run -d \
   --name lms-ingest \
   -p 10.0.0.5:514:5514/udp -p 10.0.0.5:514:5514/tcp \
   -e DATABASE_URL=postgresql+asyncpg://logs:pass@db:5432/logs_manager \
-  -e SYSLOG_TENANT=demoA \
+  -e SYSLOG_TENANT=demoa \
   -e SYSLOG_ALLOWED_CIDRS=10.0.0.0/8 \
   lms-ingest
 ```

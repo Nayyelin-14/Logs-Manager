@@ -41,9 +41,11 @@ import { severityOptions } from "../../lib/constants";
 import { MultiSourceLogForm } from "../Forms/MultiSourceLogForm";
 import { useAppMutation } from "../../hooks/useMutationApi";
 import { useUserStore } from "../../store/userStore";
-import { TableEmptyState, TableLoading } from "./shared/TableControls";
+import { TableEmptyState, TableLoading, TableQueryError } from "./shared/TableControls";
 import { DeleteConfirmDialog } from "./shared/DeleteConfirmDialog";
+import { localCalendarDate } from "../../lib/calendarDate";
 import { DateFilterPopover } from "./shared/DateFilterPopover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Source, type LogTypes } from "../../types/types";
 
 const sourceTone: Record<string, { dot: string; text: string; bg: string; border: string }> = {
@@ -128,7 +130,7 @@ const AllLogsTable = ({ tenant, range }: { tenant: string; range?: string }) => 
   const { filterValues, updateFilter, removeFilters } = useSecurityEventFilterStore();
   const [searchTerm, setSearchTerm] = useState(filterValues.search || "");
   const activeFiltersCount = Object.values(filterValues).filter(Boolean).length;
-  const { data, isLoading, isFetchingNextPage, fetchNextPage, hasNextPage, isFetching, refetch } =
+  const { data, isLoading, isError, isFetchingNextPage, fetchNextPage, hasNextPage, isFetching, refetch } =
     useInfiniteQuery({
       ...LogsInfiniteQueryWithFilters({ ...filterValues, tenant }),
       refetchInterval: streaming ? 15000 : false,
@@ -145,10 +147,10 @@ const AllLogsTable = ({ tenant, range }: { tenant: string; range?: string }) => 
 
     return [
       { label: "Event Volume", value: events.length.toLocaleString(), detail: "loaded in view", icon: Activity, tone: "text-brand" },
-      { label: "High Severity", value: highSeverity.toLocaleString(), detail: "severity ≥ 8", icon: ShieldAlert, tone: "text-critical" },
-      { label: "Sources", value: uniqueSources.toLocaleString(), detail: "normalized feeds", icon: Database, tone: "text-warning" },
-      { label: "Actors", value: uniqueActors.toLocaleString(), detail: "unique identities", icon: UserRound, tone: "text-sky-300" },
-      { label: "Tenants", value: uniqueTenants.toLocaleString(), detail: "in current scope", icon: Building2, tone: "text-emerald-300" },
+      { label: "High Severity", value: highSeverity.toLocaleString(), detail: "severity ≥ 7, loaded in view", icon: ShieldAlert, tone: "text-critical" },
+      { label: "Sources", value: uniqueSources.toLocaleString(), detail: "in loaded view", icon: Database, tone: "text-warning" },
+      { label: "Actors", value: uniqueActors.toLocaleString(), detail: "in loaded view", icon: UserRound, tone: "text-sky-300" },
+      { label: "Tenants", value: uniqueTenants.toLocaleString(), detail: "in loaded view", icon: Building2, tone: "text-emerald-300" },
     ];
   }, [events]);
 
@@ -215,7 +217,15 @@ const AllLogsTable = ({ tenant, range }: { tenant: string; range?: string }) => 
     URL.revokeObjectURL(url);
   };
 
-  const hasActiveFilters = Boolean(filterValues.date || filterValues.search || filterValues.severity || filterValues.eventType || filterValues.source);
+  const hasActiveFilters = Boolean(
+  filterValues.date || 
+  filterValues.search || 
+  filterValues.severity || 
+  filterValues.eventType || 
+  filterValues.source ||
+  filterValues.event_id ||
+  (filterValues.event_ids && filterValues.event_ids.length > 0)
+);
 
   return (
     <section id="logs" className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 pb-12 scroll-mt-20">
@@ -307,43 +317,43 @@ const AllLogsTable = ({ tenant, range }: { tenant: string; range?: string }) => 
               onOpenChange={setDateOpen}
               onSelect={(date) => {
                 setSelectedDate(date);
-                handleFilterChange("date", date.toISOString().slice(0, 10));
+                handleFilterChange("date", localCalendarDate(date));
               }}
-              buttonClassName="h-9 rounded-xl border-[#272b33] bg-[#1b1f26] px-3 text-xs text-ink-muted hover:bg-[#21262e] hover:text-ink"
+              buttonClassName="h-10 rounded-xl border border-border bg-surface-container-low px-3.5 text-xs text-ink hover:bg-surface-container"
             />
 
-            <label className="flex h-9 items-center gap-2 rounded-xl border border-[#272b33] bg-[#1b1f26] px-3 text-xs text-ink-muted">
-              <span className="size-1.5 rounded-full bg-critical" />
-              <select
-                value={filterValues.severity || ""}
-                onChange={(event) => handleFilterChange("severity", event.target.value)}
-                className="max-w-32 appearance-none border-0 bg-transparent p-0 pr-1 text-xs text-ink focus:ring-0"
-                aria-label="Filter by severity"
-              >
-                {severityOptions.map((option) => <option key={option.value || "all"} value={option.value}>{option.label}</option>)}
-              </select>
-              <ChevronDown className="size-3 shrink-0 opacity-50" />
-            </label>
+            <Select value={filterValues.severity ?? "all"} onValueChange={(value) => handleFilterChange("severity", value)}>
+              <SelectTrigger className="h-10 w-[140px] rounded-xl border border-border bg-surface-container-low px-3.5 text-xs font-medium text-ink hover:bg-surface-container">
+                <SelectValue placeholder="Severity: All" />
+              </SelectTrigger>
+              <SelectContent align="start">
+                {severityOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
 
-            <label className="flex h-9 items-center gap-2 rounded-xl border border-[#272b33] bg-[#1b1f26] px-3 text-xs text-ink-muted">
-              <Database className="size-3.5 shrink-0" />
-              <select
-                value={filterValues.eventType || ""}
-                onChange={(event) => handleFilterChange("eventType", event.target.value)}
-                className="max-w-40 appearance-none border-0 bg-transparent p-0 pr-1 text-xs text-ink focus:ring-0"
-                aria-label="Filter by event type"
-              >
-                <option value="">All event types</option>
-                {knownEventTypes.map((type) => <option key={type} value={type}>{type}</option>)}
-              </select>
-              <ChevronDown className="size-3 shrink-0 opacity-50" />
-            </label>
+            <Select value={filterValues.eventType ?? "all"} onValueChange={(value) => handleFilterChange("eventType", value)}>
+              <SelectTrigger className="h-10 w-[150px] rounded-xl border border-border bg-surface-container-low px-3.5 text-xs font-medium text-ink hover:bg-surface-container">
+                <SelectValue placeholder="Event Type: All" />
+              </SelectTrigger>
+              <SelectContent align="start">
+                <SelectItem value="all">All Event Types</SelectItem>
+                {knownEventTypes.filter(Boolean).map((type) => (
+                  <SelectItem key={type} value={type}>
+                    {type}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
 
             <button
               type="button"
               onClick={() => refetch()}
               title="Refresh events"
-              className="inline-flex size-9 items-center justify-center rounded-xl border border-[#272b33] bg-[#1b1f26] text-ink-muted transition-colors hover:text-ink"
+              className="inline-flex size-9 items-center justify-center rounded-xl border border-border bg-surface-container-low text-ink-muted transition-colors hover:text-ink"
             >
               <RefreshCw className={cn("size-3.5", isFetching && "animate-spin")} />
             </button>
@@ -392,11 +402,23 @@ const AllLogsTable = ({ tenant, range }: { tenant: string; range?: string }) => 
           {filterValues.severity && <FilterChip label={`severity:${filterValues.severity}`} onRemove={() => handleFilterChange("severity", "")} />}
           {filterValues.eventType && <FilterChip label={`event:${filterValues.eventType}`} onRemove={() => handleFilterChange("eventType", "")} />}
           {filterValues.source && <FilterChip label={`source:${filterValues.source}`} onRemove={() => handleFilterChange("source", "")} />}
+          {filterValues.event_id && <FilterChip label={`event_id:${filterValues.event_id.slice(0, 12)}…`} onRemove={() => updateFilter("event_id", null)} />}
+          {filterValues.event_ids && filterValues.event_ids.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {filterValues.event_ids.map((id, idx) => (
+                <FilterChip key={`event-id-${idx}`} label={`event:${id.slice(0, 12)}…`} onRemove={() => {
+                  const remaining = filterValues.event_ids!.filter((_, i) => i !== idx);
+                  updateFilter("event_ids", remaining.length > 0 ? remaining : null);
+                }} />
+              ))}
+            </div>
+          )}
         </div>
       )}
 
       <div className="overflow-hidden rounded-2xl border border-[#22262d] bg-[#14171c] shadow-sm">
-        {isLoading && !events.length ? <TableLoading /> : (
+        {isError ? <TableQueryError message="Unable to load events." onRetry={() => refetch()} /> :
+          isLoading && !events.length ? <TableLoading /> : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[880px] border-collapse text-left">
               <thead>
@@ -418,7 +440,7 @@ const AllLogsTable = ({ tenant, range }: { tenant: string; range?: string }) => 
                     expanded={expanded === event.id}
                     onToggle={() => setExpanded(expanded === event.id ? null : event.id)}
                     deleting={logDeleting}
-                    onDelete={() => deleteLog(event.id)}
+                    onDelete={user?.role === "ADMIN" ? () => deleteLog(event.id) : undefined}
                   />
                 )) : <TableEmptyState colSpan={7} message="No events match this query." onRetry={refetch} />}
               </tbody>
@@ -483,7 +505,7 @@ function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }
   return <span className="inline-flex items-center gap-1 rounded-full border border-[#272b33] bg-[#1b1f26] px-2.5 py-1 font-mono text-xs text-ink"><span>{label}</span><button onClick={onRemove} aria-label={`Remove ${label} filter`} className="text-ink-muted hover:text-brand"><X className="size-3" /></button></span>;
 }
 
-function EventRow({ event, expanded, onToggle, deleting, onDelete }: { event: LogTypes; expanded: boolean; onToggle: () => void; deleting: boolean; onDelete: () => void }) {
+function EventRow({ event, expanded, onToggle, deleting, onDelete }: { event: LogTypes; expanded: boolean; onToggle: () => void; deleting: boolean; onDelete?: () => void }) {
   const payload = JSON.stringify(event, null, 2);
   const severity = getSeverityTone(event.severityLevel);
   const source = getSourceTone(event.source);
@@ -552,14 +574,16 @@ function EventRow({ event, expanded, onToggle, deleting, onDelete }: { event: Lo
                 <button onClick={copyPayload} className="inline-flex items-center gap-1 rounded-lg border border-[#272b33] bg-[#1b1f26] px-2.5 py-1.5 text-xs text-ink-muted transition-colors hover:text-ink">
                   <Copy className="size-3" /> Copy JSON
                 </button>
-                <DeleteConfirmDialog
-                  isDeleting={deleting}
-                  onConfirm={onDelete}
-                  title="Delete this event?"
-                  description="This event will be permanently removed from the normalized stream and cannot be recovered."
-                  targetName={event.eventType || "Unnamed event"}
-                  targetEmail={event.id}
-                />
+                {onDelete && (
+                  <DeleteConfirmDialog
+                    isDeleting={deleting}
+                    onConfirm={onDelete}
+                    title="Delete this event?"
+                    description="This event will be permanently removed from the normalized stream and cannot be recovered."
+                    targetName={event.eventType || "Unnamed event"}
+                    targetEmail={event.id}
+                  />
+                )}
               </div>
             </div>
             <div className="grid gap-3 lg:grid-cols-12">

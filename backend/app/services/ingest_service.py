@@ -113,6 +113,9 @@ def _build_raw_event(raw_event: Dict[str, Any], normalized: Dict[str, Any]) -> D
     else:
         payload = {"value": _json_safe(raw)}
     payload.setdefault("raw", _json_safe(raw_event))
+    description = normalized.get("description")
+    if description and not payload.get("description"):
+        payload["description"] = _json_safe(description)
     return _json_safe(payload)
 
 
@@ -246,6 +249,7 @@ class IngestionService:
             product=validated.get("product"),
             event_type=validated.get("event_type") or "unknown",
             event_subtype=validated.get("event_subtype"),
+            description=validated.get("description") or None,
             severity=severity,
             action=action,
             action_detail=validated.get("action_detail"),

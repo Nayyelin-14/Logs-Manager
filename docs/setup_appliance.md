@@ -87,12 +87,15 @@ make seed
 > ```
 > Then send with `logger -n <host> -P 5514`.
 
-> **Port conflicts:** If ports 80 or 443 are already in use on your host, override them in `.env`:
+> **Host port overrides:** If Docker cannot bind host port 80 or 443, override
+> the published ports in `.env`:
 > ```
 > HTTP_PORT=8088
 > HTTPS_PORT=8443
 > ```
-> Then access the UI at `https://localhost:8443/` and the HTTP redirect at `http://localhost:8088/`.
+> Open `https://localhost:8443/`. Add `https://localhost:8443` to the
+> `CORS_ORIGINS` list and set `PUBLIC_APP_URL=https://localhost:8443` so alert
+> links open the correct UI. Syslog still uses port 514 by default.
 
 > **LAN or VM access:** Caddy binds to `127.0.0.1` by default so a laptop is not
 > exposed to the network. To reach the UI/API from another machine, set
@@ -128,12 +131,30 @@ docker compose -p lms_local -f docker-compose.yml up -d --build
 # Check container status
 docker compose -p lms_local -f docker-compose.yml ps
 
-# Check API health
-curl -sk https://localhost/healthz
+# Check that the API can reach PostgreSQL and Redis
+curl -kf https://localhost/ready
 
 # Or HTTP redirect to check Caddy
 curl -sI http://localhost:80/
 ```
+
+### Upgrade an existing appliance database
+
+Startup bootstraps a fresh database. It does not upgrade an existing database
+that already records an Alembic revision. Back up PostgreSQL before upgrading.
+Use the release checkout that contains the migration files, then run:
+
+```bash
+docker compose -p lms_local -f docker-compose.yml stop backend worker ingest
+docker compose -p lms_local -f docker-compose.yml build
+docker compose -p lms_local -f docker-compose.yml up -d --wait db redis
+docker compose -p lms_local -f docker-compose.yml run --rm --no-deps backend python -m alembic upgrade head
+docker compose -p lms_local -f docker-compose.yml run --rm --no-deps backend python -m alembic current
+docker compose -p lms_local -f docker-compose.yml up -d
+curl -kf https://localhost/ready
+```
+
+Check that `alembic current` reports `(head)` before restarting the app.
  
  ## Seed Demo Data
   
@@ -144,17 +165,41 @@ curl -sI http://localhost:80/
  ```
  
  This creates:
- - **Tenant `demoA`**: firewall, network, aws sample events
- - **Tenant `demoB`**: additional AWS events
+ - **Tenant `demoa`**: firewall, network, aws sample events
+ - **Tenant `demob`**: additional AWS events
  
  Demo users (after seeding):
  
  | Email | Password | Role | Tenant |
  |-------|----------|------|--------|
  | admin@demo.local | (seed prints on startup) | ADMIN | (all) |
- | viewerA@demo.local | (see seed output) | VIEWER | demoA |
- | viewerB@demo.local | (see seed output) | VIEWER | demoB |
+ | viewerA@demo.local | (see seed output) | VIEWER | demoa |
+ | viewerB@demo.local | (see seed output) | VIEWER | demob |
  
+## Demo webhook delivery
+
+Set `ALERT_WEBHOOK_URL` once in the root `.env`. Compose passes it to `backend`,
+`ingest`, and `worker`. An alert can be created during ingestion or during the
+worker's periodic sweep, so keep the destination consistent across all three.
+
+```dotenv
+ALERT_WEBHOOK_URL=http://webhook-receiver:8000/webhook
+```
+
+Recreate the services so they pick up the new value. With the demo data seeded,
+run `make demo` to trigger the brute-force rule. Check Alert Triage for the alert,
+then query the receiver to see the actual webhook payload:
+
+```bash
+docker compose -p lms_local -f docker-compose.yml up -d backend ingest worker webhook-receiver
+make demo
+curl -fsS http://127.0.0.1:8008/alerts
+```
+
+The built-in receiver is for the local demo and holds deliveries in memory.
+If you changed `WEBHOOK_PORT`, use that host port in the `curl` command. Keep
+port `8000` in `ALERT_WEBHOOK_URL` for the container-to-container connection.
+
 ## Access URLs
 
 After startup:
@@ -181,7 +226,7 @@ After startup:
  
  # Ingestion
  INGEST_API_KEY=<32-char API key>
- INGEST_DEFAULT_TENANT=demoA
+ INGEST_DEFAULT_TENANT=demoa
  
  # Self-hosted edge binding (127.0.0.1 for laptop, 0.0.0.0 for LAN/VM)
  CADDY_BIND_IP=127.0.0.1
@@ -191,16 +236,16 @@ After startup:
  # cookie-authenticated requests from the UI pass the CSRF origin check. If you
  # override HTTP_PORT/HTTPS_PORT (or serve the UI on a non-default host/port),
  # add that origin, for example:
- #   CORS_ORIGINS='["http://localhost:5173", "http://localhost:8081", "https://localhost:8443"]'
+ #   CORS_ORIGINS='["http://localhost:5173", "http://localhost:8081", "https://localhost", "https://localhost:8443"]'
  # Keep this list explicit; do not wildcard it -- CSRF stays strict.
- CORS_ORIGINS='["http://localhost:5173", "http://localhost:8081"]'
+ CORS_ORIGINS='["http://localhost:5173", "http://localhost:8081", "https://localhost"]'
 
  # Syslog (solely handled by the dedicated ingest container)
  SYSLOG_ENABLED=true
  # Set to a private/LAN address; never publish 514 on a public interface.
  SYSLOG_BIND_IP=0.0.0.0
  SYSLOG_HOST_PORT=514
- SYSLOG_TENANT=demoA
+ SYSLOG_TENANT=demoa
  SYSLOG_SOURCE=firewall
  SYSLOG_UDP_PORT=5514
  SYSLOG_TCP_PORT=5514
@@ -210,7 +255,17 @@ After startup:
  SYSLOG_DB_RETRY_BACKOFF_SECS=0.25
  SYSLOG_MAX_INFLIGHT=1000
  INGEST_HEALTH_PORT=8090
- 
+
+# Notification configuration (Resend email + Discord webhook).
+# These are DEMO credentials for evaluation purposes only. Before production
+# use, replace them with your own Resend API key and Discord webhook URL.
+# Never commit these values to version control.
+RESEND_API_KEY=
+ALERT_EMAIL_FROM=
+
+# Notification recovery worker interval (seconds).
+NOTIFICATION_RECOVERY_INTERVAL_SECONDS=300
+
 # Retention
 RETENTION_DAYS=7
 
@@ -229,7 +284,7 @@ LOGIN_LOCKOUT_MINUTES=15
    -H "Content-Type: application/json" \
    -H "X-API-Key: $INGEST_API_KEY" \
    -d '{
-     "tenant": "demoA",
+     "tenant": "demoa",
      "source": "api",
      "event_type": "app_login_failed",
      "user": "alice",
@@ -286,15 +341,15 @@ docker compose -p lms_local -f docker-compose.yml logs --tail=100
 
 ## Retention Demo
 
-The 7-day retention policy can be demonstrated without touching seed data:
+Preview how many events the configured retention policy would delete:
 
 ```bash
-make demo-retention
+docker compose -p lms_local -f docker-compose.yml exec -T backend \
+  python -m app.services.retention --dry-run
 ```
 
-This inserts an 8-day-old event (purged) and a 6-day-old event (kept) into a
-dedicated `retention_test` tenant, runs the retention purge, and prints
-before/after counts.
+This counts events older than `RETENTION_DAYS` (seven days by default), using
+their ingestion timestamps. The dry run makes no database changes.
 
 ## Data Persistence
 

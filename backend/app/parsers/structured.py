@@ -3,9 +3,35 @@ from app.models.enums import Source, Action
 from app.parsers.helpers import (
     as_record, pick, safe_string, safe_number, safe_severity, safe_timestamp, safe_tags,
     get_firewall_event_type, map_aws_verb, map_m365_action, map_ad_event_type, map_ad_action,
-    SecurityEventInput, determine_outcome,
+    SecurityEventInput, determine_outcome, explicit_outcome,
 )
 from app.parsers.canonical import resolve_canonical_event_type, infer_source_from_event
+
+_ACTION_KEYWORDS = (
+    (("logout", "logoff", "signout", "sign_out"), "LOGOUT"),
+    (("login", "logon", "signin", "sign_in"), "LOGIN"),
+    (("create", "add_", "added"), "CREATE"),
+    (("delete", "remove", "removed"), "DELETE"),
+    (("deny", "denied", "block", "drop", "reject"), "DENY"),
+    (("allow", "allowed", "permit", "accept"), "ALLOW"),
+)
+
+
+def infer_action_from_event_type(event_type: Optional[str]) -> Optional[str]:
+    """Map an event type such as ``app_login_failed`` to an Action value.
+
+    API producers often send only ``event_type`` (no ``action`` field). Alert
+    rules keyed on ``action=login`` must still match those events, so derive the
+    action from well-known event-type keywords.
+    """
+    value = (event_type or "").strip().lower()
+    if not value:
+        return None
+    for keywords, action in _ACTION_KEYWORDS:
+        if any(keyword in value for keyword in keywords):
+            return action
+    return None
+
 def normalize_syslog(event: Dict[str, Any]) -> Dict[str, Any]:
     priority = safe_number(pick(event, ["priority", "pri", "PRI", "Priority"]))
     action = pick(event, ["action", "Action", "act", "disposition"])
@@ -22,7 +48,7 @@ def normalize_syslog(event: Dict[str, Any]) -> Dict[str, Any]:
     )
     canonical_event_type = resolve_canonical_event_type(original_event_type, Source.FIREWALL)
     status = safe_string(pick(event, ["status", "disposition"])) or safe_string(pick(event, ["result"]))
-    outcome = determine_outcome(
+    outcome = explicit_outcome(event) or determine_outcome(
         event_type=original_event_type,
         canonical_event_type=canonical_event_type,
         status=status,
@@ -72,8 +98,11 @@ def normalize_api(event: Dict[str, Any]) -> Dict[str, Any]:
     severity = safe_severity(pick(event, ["severity", "Severity"]))
     if severity is None:
         severity = safe_severity(pick(payload, ["severity", "Severity"]))
-    action = safe_string(pick(event, ["action", "Action"])).upper() if safe_string(pick(event, ["action", "Action"])) else None
-    outcome = determine_outcome(
+    action = safe_string(pick(event, ["action", "Action"])) or safe_string(
+        pick(payload, ["action", "Action", "act"])
+    )
+    action = action.upper() if action else infer_action_from_event_type(original_event_type)
+    outcome = explicit_outcome(event, payload) or determine_outcome(
         event_type=original_event_type,
         canonical_event_type=canonical_event_type,
         status=status,
@@ -105,7 +134,7 @@ def normalize_api(event: Dict[str, Any]) -> Dict[str, Any]:
         "status_code": safe_number(pick(event, ["statusCode", "status_code"])),
         "action": action,
         "rule_name": safe_string(pick(event, ["ruleName", "rule_name"])),
-        "description": safe_string(pick(event, ["reason", "description", "message", "msg"])) or "",
+        "description": safe_string(pick(event, ["description", "reason", "message", "msg"])) or "",
         "status": status,
         "outcome": outcome,
         "raw": event,
@@ -141,6 +170,14 @@ def normalize_network(event: Dict[str, Any]) -> Dict[str, Any]:
         "vendor": firewall["vendor"] if firewall["vendor"] != "generic" else "generic",
         "product": firewall["product"] if firewall["product"] != "firewall" else "network",
     }
+    # The normalized schema has no dedicated interface/mac columns. Keep them
+    # searchable as tags while the raw payload preserves the original event.
+    tags = list(result.get("tags") or [])
+    if result.get("interface"):
+        tags.append(f"interface:{result['interface']}")
+    if result.get("mac"):
+        tags.append(f"mac:{result['mac']}")
+    result["tags"] = tags
     return result
 def normalize_unknown(event: Dict[str, Any]) -> Dict[str, Any]:
     original_event_type = safe_string(

@@ -1,6 +1,7 @@
 import { AxiosError } from "axios";
 import { redirect, type ActionFunctionArgs } from "react-router-dom";
 import API from "../../api";
+import { apiErrorMessage } from "../../api/errorMessage";
 import { useUserStore } from "../../store/userStore";
 
 export const loginAction = async ({ request }: ActionFunctionArgs) => {
@@ -8,6 +9,7 @@ export const loginAction = async ({ request }: ActionFunctionArgs) => {
   const authData = Object.fromEntries(formdata);
 
   const userStore = useUserStore.getState();
+  const fallback = "Login failed. Check your credentials and try again.";
 
   try {
     const response = await API.post("auth/login", authData);
@@ -15,7 +17,7 @@ export const loginAction = async ({ request }: ActionFunctionArgs) => {
     if (!response.status || response.status < 200 || response.status >= 300 || !userData) {
       return {
         isSuccess: false,
-        message: response.data?.message ?? "Login failed. Check your credentials and try again.",
+        message: apiErrorMessage(response.data, fallback),
       };
     }
 
@@ -39,7 +41,7 @@ export const loginAction = async ({ request }: ActionFunctionArgs) => {
     }
   } catch (error) {
     if (error instanceof AxiosError) {
-      return error.response?.data || { error: "Login Failed" };
+      return { isSuccess: false, message: apiErrorMessage(error.response?.data, fallback) };
     }
     throw error;
   }

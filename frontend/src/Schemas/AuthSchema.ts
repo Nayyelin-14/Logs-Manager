@@ -18,6 +18,7 @@ export const CreateSchema = z.object({
   role: RoleEnum.default("VIEWER"),
   password: z.string().min(1, "Password is required"),
   confirmPassword: z.string().min(1, "Confirm password is required"),
+  create_tenant: z.boolean().default(false),
 }).refine((data) => data.password === data.confirmPassword, {
   message: "Passwords don't match",
   path: ["confirmPassword"],

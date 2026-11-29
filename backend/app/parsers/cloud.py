@@ -3,7 +3,7 @@ from app.models.enums import Source, Action
 from app.parsers.helpers import (
     as_record, pick, safe_string, safe_number, safe_severity, safe_timestamp, safe_tags,
     get_firewall_event_type, map_aws_verb, map_m365_action, map_ad_event_type, map_ad_action,
-    SecurityEventInput, determine_outcome,
+    SecurityEventInput, determine_outcome, explicit_outcome,
 )
 from app.parsers.canonical import resolve_canonical_event_type
 
@@ -24,6 +24,26 @@ CROWDSTRIKE_ACTION_MAP: Dict[str, str] = {
     None: "alert",
 }
 
+# CloudTrail's ``eventSource`` is a DNS suffix (``iam.amazonaws.com``) while
+# documented API payloads use a short name (``iam``). Normalize both so events
+# from the API and file ingestion group under the same service.
+AWS_SERVICE_ALIASES: Dict[str, str] = {
+    "monitoring": "cloudwatch",
+    "events": "eventbridge",
+    "logs": "cloudwatch_logs",
+    "email": "ses",
+}
+
+
+def normalize_aws_service(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    service = str(value).strip().lower()
+    if service.endswith(".amazonaws.com"):
+        service = service[: -len(".amazonaws.com")]
+    service = service.strip(" .")
+    return AWS_SERVICE_ALIASES.get(service, service) or None
+
 
 def normalize_aws(event: Dict[str, Any]) -> Dict[str, Any]:
     payload = as_record(event.get("raw")) or event
@@ -33,11 +53,14 @@ def normalize_aws(event: Dict[str, Any]) -> Dict[str, Any]:
     )
     canonical_event_type = resolve_canonical_event_type(original_event_type, Source.AWS)
     error_code = safe_string(pick(event, ["errorCode", "error_code"])) or pick(payload, ["errorCode", "error_code"])
-    cloud_service = safe_string(pick(event, ["cloudService", "cloud.service"])) or safe_string(pick(payload, ["eventSource", "event_source"]))
+    cloud_service = normalize_aws_service(
+        safe_string(pick(event, ["cloudService", "cloud.service"]))
+        or safe_string(pick(payload, ["eventSource", "event_source"]))
+    )
 
     status = safe_string(pick(event, ["status"])) or safe_string(pick(payload, ["errorCode"]))
 
-    outcome = determine_outcome(
+    outcome = explicit_outcome(event, payload) or determine_outcome(
         event_type=original_event_type,
         canonical_event_type=canonical_event_type,
         status=status,
@@ -78,7 +101,7 @@ def normalize_aws(event: Dict[str, Any]) -> Dict[str, Any]:
         "severity": safe_severity(pick(event, ["severity"])) or (7 if error_code else 3),
         "status": status,
         "outcome": outcome,
-        "description": error_code and f"AWS {original_event_type or 'event'} failed: {error_code}" or safe_string(pick(payload, ["eventName", "eventType"])),
+        "description": safe_string(pick(event, ["description", "message"])) or (error_code and f"AWS {original_event_type or 'event'} failed: {error_code}") or safe_string(pick(payload, ["eventName", "eventType"])),
         "vendor": "aws",
         "product": cloud_service,
         "raw": event,
@@ -117,6 +140,25 @@ def normalize_crowdstrike(event: Dict[str, Any]) -> Dict[str, Any]:
     action_key = raw_action.lower() if raw_action else ""
     mapped_action = CROWDSTRIKE_ACTION_MAP.get(action_key, "alert")
     unmapped = raw_action is not None and action_key not in CROWDSTRIKE_ACTION_MAP
+    sha256 = (
+        safe_string(pick(event, ["sha256"])) or
+        safe_string(pick(payload, ["SHA256String", "SHA256", "sha256"]))
+    )
+    tags = safe_tags(event.get("tags"))
+    if sha256:
+        # NormalizedEvent has no sha256 column; keep the hash searchable.
+        tags.append(f"sha256:{sha256}")
+    if unmapped:
+        tags.append("action_unmapped")
+    outcome = explicit_outcome(event, payload) or determine_outcome(
+        event_type=original_event_type,
+        canonical_event_type=canonical_event_type,
+        status=None,
+        action=mapped_action,
+        severity=None,
+        event_id=None,
+        source=Source.CROWDSTRIKE,
+    )
 
     return {
         "tenant": safe_string(pick(event, ["tenant", "Tenant"])),
@@ -151,15 +193,15 @@ def normalize_crowdstrike(event: Dict[str, Any]) -> Dict[str, Any]:
         "severity": safe_severity(pick(event, ["severity"])) or safe_severity(
             pick(payload, ["Severity", "severity", "SeverityName"])
         ) or 0,
-        "sha256": (
-            safe_string(pick(event, ["sha256"])) or
-            safe_string(pick(payload, ["SHA256String", "SHA256", "sha256"]))
-        ),
+        "sha256": sha256,
         "description": (
+            safe_string(pick(event, ["description", "message"])) or
             safe_string(pick(payload, [
-                "DetectName", "detect_name", "Description", "CommandLine", "command_line"
+                "DetectName", "detect_name", "Description", "description",
+                "CommandLine", "command_line"
             ])) or original_event_type
         ),
+        "outcome": outcome,
         "vendor": "crowdstrike",
         "product": "falcon",
         "raw": event,
@@ -169,5 +211,5 @@ def normalize_crowdstrike(event: Dict[str, Any]) -> Dict[str, Any]:
                 "UtcTime", "utc_time", "CreationTime", "creation_time"
             ])
         ),
-        "tags": safe_tags(event.get("tags")) + (["action_unmapped"] if unmapped else []),
+        "tags": tags,
     }

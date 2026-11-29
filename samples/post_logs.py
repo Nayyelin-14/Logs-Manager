@@ -5,6 +5,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 
 
 def load_events(path):
@@ -68,6 +69,10 @@ def main():
     parser.add_argument("--tenant", help="Tenant to set on events missing one")
     parser.add_argument("--source", help="Source to set on events missing one")
     parser.add_argument(
+        "--now", action="store_true",
+        help="Set the event timestamp to the current UTC time in the outgoing payload",
+    )
+    parser.add_argument(
         "--batch",
         action="store_true",
         help="Force the batch endpoint even for a single event",
@@ -86,6 +91,11 @@ def main():
             event["source"] = args.source
         if args.tenant and not event.get("tenant"):
             event["tenant"] = args.tenant
+        if args.now:
+            timestamp = datetime.now(timezone.utc).isoformat()
+            event["@timestamp"] = timestamp
+            if "timestamp" in event:
+                event["timestamp"] = timestamp
 
     is_batch = args.batch or len(events) > 1
     endpoint = f"{args.url.rstrip('/')}/ingest" + ("/batch" if is_batch else "")

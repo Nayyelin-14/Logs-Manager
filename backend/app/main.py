@@ -64,7 +64,7 @@ async def lifespan(app: FastAPI):
         settings.WORKER_EMBEDDED,
     )
 
-    email_provider = (settings.EMAIL_PROVIDER or "smtp").strip().lower()
+    email_provider = (settings.EMAIL_PROVIDER or "resend").strip().lower()
     if not settings.EMAIL_ENABLED:
         email_state = "disabled"
     elif email_provider == "resend":
@@ -73,21 +73,13 @@ async def lifespan(app: FastAPI):
             if settings.RESEND_API_KEY and settings.ALERT_EMAIL_FROM
             else "invalid_config"
         )
-    elif email_provider == "smtp":
-        email_state = (
-            "valid"
-            if settings.SMTP_HOST and settings.SMTP_USERNAME
-            else "invalid_config"
-        )
     else:
-        email_state = "unknown_provider"
+        email_state = f"unknown_provider: {email_provider}"
     startup_logger.info(
-        "email provider=%s enabled=%s config=%s recipient_configured=%s webhook_configured=%s",
+        "email provider=%s enabled=%s config=%s",
         email_provider,
         settings.EMAIL_ENABLED,
         email_state,
-        bool(settings.ALERT_EMAIL_TO),
-        bool(settings.ALERT_WEBHOOK_URL),
     )
 
     await init_db()

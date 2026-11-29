@@ -47,6 +47,7 @@ class NormalizedEvent(BaseModel):
     product: Optional[str] = Field(None, max_length=100)
     event_type: str = Field(..., min_length=1, max_length=200)
     event_subtype: Optional[str] = Field(None, max_length=200)
+    description: Optional[str] = Field(None, max_length=2000)
     severity: int = Field(0, ge=0, le=10)
     action: Optional[Action] = Field(None, description="Normalized action")
     action_detail: Optional[str] = Field(None, max_length=255)

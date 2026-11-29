@@ -182,7 +182,7 @@ graph TB
   or JWT claim. Body `tenant` must match the credential's tenant (403 if mismatch, unless
   admin). API keys are created per tenant by admins and shown once.
 - **Syslog**: No tenant field in syslog. Tenant resolved via `SYSLOG_TENANT` env var
-  (default `demoA`) and `SYSLOG_SOURCE` env var (default `firewall`). This is a
+  (default `demoa`) and `SYSLOG_SOURCE` env var (default `firewall`). This is a
   single-tenant mapping for the whole native listener: every device reaching one
   ingest container lands in the same tenant. Run separate containers with
   different `SYSLOG_TENANT` values for multiple native-Syslog tenants.
@@ -194,7 +194,54 @@ graph TB
 - **ADMIN**: May pass `tenant=` or `all` for cross-tenant queries.
 - All SQL uses parameterized queries only; no dynamic SQL from user input.
 
-**Roles:**
+## Roles and Permissions
+
+### Permission Matrix
+
+| Capability | Viewer (READ-ONLY) | Admin (Platform) |
+|------------|-------------------|------------------|
+| **Dashboard** | View events, alerts, sources for own tenant only | View all tenants; tenant switcher available |
+| **Event Stream (Logs)** | View events, search, filter, export | View all tenants; full filter controls |
+| **Alert Triage** | View open/closed alerts for own tenant; cannot acknowledge/resolve | View all tenants; acknowledge/resolve alerts |
+| **Detection Rules** | ❌ Cannot view rules page | Full CRUD: create, edit, enable/disable, delete rules |
+| **UI Ingestion** | ❌ Not permitted | Ingest events via browser; select tenant |
+| **Users & Access** | ❌ Cannot view user list | View and manage users |
+| **Tenants** | ❌ Cannot see tenant list | Create, manage, rotate keys for tenants |
+| **API Keys** | ❌ Not available | Create and view tenant API keys |
+| **Alert Settings** | ❌ Cannot modify | Set email recipients and webhooks |
+| **Tenant Switching** | ❌ Locked to own tenant | ✅ Can switch between all tenants |
+| **Auto-refresh** | 10s polling on dashboards | Same |
+
+### Backend Authorization
+
+All API endpoints enforce role-based access via FastAPI dependencies:
+
+| Endpoint | Auth Check | Tenant Scope |
+|----------|------------|--------------|
+| `GET /dashboard` | `get_current_user` | Viewer: own tenant; Admin: all |
+| `GET /get-alerts` | `get_current_user` | Viewer: own tenant; Admin: all |
+| `GET /get-logs` | `get_current_user` | Viewer: own tenant; Admin: all |
+| `GET /get-rules` | `require_admin` | Admin only |
+| `POST /create-alertRule` | `require_admin` | Admin only |
+| `PUT /update-rule/{id}` | `require_admin` | Tenant-scoped to rule's tenant |
+| `PATCH /rules/{id}/enabled` | `require_admin` | Tenant-scoped |
+| `DELETE /delete-rule/{id}` | `require_admin` | Tenant-scoped |
+| `POST /ingest/ui` | `require_admin` | Admin tenant or cross-tenant |
+| `GET /users` | `require_admin` | Admin only |
+| `POST /alerts/test-notification` | `require_admin` | Admin only |
+| `PATCH /alerts/{id}` | `require_admin` | Tenant-scoped |
+| `GET /tenants` | `require_admin` | Admin only |
+| `POST /tenants` | `require_admin` | Platform admin only |
+| `PATCH /tenants/{name}` | `require_admin` | Platform admin only |
+| `POST /tenants/{name}/rotate-key` | `require_admin` | Platform admin only |
+
+**Implementation notes:**
+- Frontend `managementLoader` in `router/loaders/index.ts` redirects non-admins from `/rules`, `/users` to `/dashboard`
+- Dashboard endpoints return empty rule counts to viewers (`ruleCountsByEnabled: []`, `rulesCreated: 0`)
+- All tenant queries use `resolve_read_tenant()` which enforces scope at the database level
+
+### Roles (existing content preserved)
+
 | Role | Capabilities |
 |---|---|
 | ADMIN | Platform administrator: all tenants, manage rules/users/API keys, upload files, view all alerts. `tenant=NULL` enables cross-tenant queries via `tenant=all` or omitting the `tenant` parameter. |
@@ -268,7 +315,8 @@ See `docs/schema.md` for the full field table and per-source mappings.
 
 - Rules are stored data (not code): `alert_rules` with `filter` (jsonb),
   `group_by` (whitelist: src_ip, user_name, host), `threshold`,
-  `window_minutes`, `cooldown_minutes`, `notify` (jsonb: webhook_url, email).
+  `window_minutes`, `cooldown_minutes`, `notify` (jsonb: webhook_url, email),
+  and `created_by` (creator email, used as the last email-recipient fallback).
 - The worker runs `evaluate_all_rules()` every 30 seconds. Each rule executes
   ONE parameterized `GROUP BY ... HAVING count(*) >= threshold` query scoped to
   the rule's tenant and time window.
@@ -276,8 +324,8 @@ See `docs/schema.md` for the full field table and per-source mappings.
   cooldown are updated (count/last_seen) without re-notification. `count` is the
   aggregate count for the window; `eventIds` is collected with the identical
   predicate, so the two cannot diverge.
-- Tenant `*` rules are evaluated per tenant so demoB events never count toward
-  demoA.
+- Tenant `*` rules are evaluated per tenant so demob events never count toward
+  demoa.
 
 ## Security
 

@@ -19,8 +19,9 @@ from app.core.rule_validation import (
 )
 from app.core.security import TokenPayload
 from app.core.tenancy import is_platform_admin, normalize_tenant, resolve_read_tenant, tenant_key
+from app.core.webhook_security import WebhookUrlError, validate_webhook_url
 from app.models.events import Event
-from app.models.enums import Role, Status
+from app.models.enums import Role, Status, Source
 from app.models.alert import Alert, AlertRule, EmailNotification, EmailType, EmailStatus
 from app.models.user import User
 from app.models.tenant import Tenant
@@ -532,8 +533,21 @@ async def ingest_ui_event(
         current_user, payload.get("tenant"), session
     )
 
+    # Extract source FIRST, before filtering out other fields
+    source = payload.get("source")
+    if source is not None:
+        # Validate and normalize source value
+        source_str = str(source).strip().lower()
+        valid_sources = [s.value for s in Source]
+        if source_str not in valid_sources:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid source '{source}'. Must be one of: {', '.join(sorted(valid_sources))}"
+            )
+        source = source_str
+
     event_data = {k: v for k, v in payload.items() if k not in ("source", "tenant")}
-    source = event_data.pop("source", None)
+    # source is now already extracted above
 
     if _is_meaningless_event(event_data):
         raise HTTPException(
@@ -624,6 +638,12 @@ async def _read_limited_body(request: Request, max_bytes: int) -> bytes:
     return b"".join(chunks)
 
 
+@router.post(
+    "/ingest/relay",
+    response_model=SyslogIngestResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    include_in_schema=False,
+)
 @router.post(
     "/ingest/syslog",
     response_model=SyslogIngestResponse,
@@ -801,7 +821,10 @@ async def list_alerts(
 
     query = query.order_by(desc(Alert.triggered_at), desc(Alert.id)).limit(limit + 1)
     if cursor:
-        cursor_alert = await session.get(Alert, cursor)
+        cursor_query = select(Alert).where(Alert.id == cursor)
+        if effective_tenant:
+            cursor_query = cursor_query.where(Alert.tenant == effective_tenant)
+        cursor_alert = (await session.execute(cursor_query)).scalar_one_or_none()
         if cursor_alert is None:
             return {"alerts": [], "hasNextPage": False, "newCursor": None}
         query = query.where(
@@ -847,6 +870,7 @@ async def list_alerts(
 @router.post("/alerts/test-notification", response_model=dict)
 async def send_test_notification(
     payload: "TestNotificationRequest",
+    session: AsyncSession = Depends(get_session),
     current_user: TokenPayload = Depends(require_admin),
 ):
     """Send a one-off email or webhook using the production delivery path.
@@ -865,7 +889,22 @@ async def send_test_notification(
         )
 
     if channel == "email":
-        recipient = (payload.recipient or settings.ALERT_EMAIL_TO or "").strip()
+        # Resolve tenant from authenticated user context.
+        result = await session.execute(
+            select(Tenant).where(Tenant.name == current_user.tenant)
+        )
+        tenant_row = result.scalar_one_or_none()
+        if tenant_row is None:
+            fail(
+                "tenant_not_found",
+                "Tenant not found for authenticated user.",
+            )
+        recipients = list(tenant_row.alert_emails or [])
+        if not recipients:
+            fail(
+                "missing_email_recipient",
+                "No email recipients configured for tenant.",
+            )
         if not settings.EMAIL_ENABLED:
             fail(
                 "email_disabled",
@@ -883,69 +922,80 @@ async def send_test_notification(
                     "missing_sender",
                     "ALERT_EMAIL_FROM is missing or is not a valid address.",
                 )
-        if not is_valid_email(recipient):
-            fail(
-                "invalid_recipient",
-                "Provide a valid recipient email address in the request or ALERT_EMAIL_TO.",
-            )
 
-        try:
-            result = await send_email_notification(
-                recipient=recipient,
-                subject="Logs Manager test notification",
-                html_body="<p>This is a test notification from Logs Manager. "
-                "Email delivery is configured correctly.</p>",
-                text_body="This is a test notification from Logs Manager. "
-                "Email delivery is configured correctly.",
-            )
-        except Exception as exc:  # noqa: BLE001 - report instead of crashing
-            fail("provider_error", f"{type(exc).__name__}: {exc}", 502)
+        # Send to each recipient independently.
+        all_sent = True
+        all_attempts: list[dict[str, Any]] = []
+        for recipient in recipients:
+            if not is_valid_email(recipient):
+                all_sent = False
+                all_attempts.append(
+                    {
+                        "attempt": 1,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "status": "failed",
+                        "http_code": None,
+                        "error": "invalid_recipient",
+                    }
+                )
+                continue
+            try:
+                result = await send_email_notification(
+                    recipient=recipient,
+                    subject="Logs Manager test notification",
+                    html_body="<p>This is a test notification from Logs Manager. "
+                    "Email delivery is configured correctly.</p>",
+                    text_body="This is a test notification from Logs Manager. "
+                    "Email delivery is configured correctly.",
+                )
+            except Exception as exc:
+                fail("provider_error", f"{type(exc).__name__}: {exc}", 502)
 
-        if result.get("status") == "sent":
+            if result.get("status") == "sent":
+                all_attempts.extend(result.get("attempts") or [])
+            else:
+                all_sent = False
+                all_attempts.extend(result.get("attempts") or [])
+                error = str(result.get("error") or "provider_error")
+                if error == "invalid_recipient":
+                    fail("invalid_recipient", "The recipient address was rejected as invalid.")
+                if error == "invalid_sender":
+                    fail("missing_sender", "ALERT_EMAIL_FROM is invalid.")
+                if error == "missing_resend_api_key":
+                    fail("missing_resend_api_key", "RESEND_API_KEY is not configured on the server.")
+                fail(
+                    "provider_rejected",
+                    f"The email provider rejected the test message: {error}",
+                    502,
+                )
+
+        if all_sent:
             return {
                 "ok": True,
                 "channel": "email",
                 "status": "sent",
-                "provider": provider or "smtp",
-                "attempts": len(result.get("attempts") or []),
-                "message_id": result.get("message_id"),
+                "provider": "resend",
+                "attempts": len(all_attempts),
+                "recipients": recipients,
             }
-
-        error = str(result.get("error") or "provider_error")
-        if error in ("smtp_disabled_on_render", "smtp_disabled"):
-            fail(
-                error,
-                "SMTP delivery is unavailable here. Configure EMAIL_PROVIDER=resend "
-                "and a verified sender.",
-            )
-        if error == "invalid_recipient":
-            fail("invalid_recipient", "The recipient address was rejected as invalid.")
-        if error == "invalid_sender":
-            fail("missing_sender", "ALERT_EMAIL_FROM is invalid.")
-        if error == "missing_resend_api_key":
-            fail("missing_resend_api_key", "RESEND_API_KEY is not configured on the server.")
-        fail(
-            "provider_rejected",
-            f"The email provider rejected the test message: {error}",
-            502,
-        )
 
     if channel == "webhook":
         from urllib.parse import urlparse
 
-        url = (payload.webhook_url or settings.ALERT_WEBHOOK_URL or "").strip()
-        if not url:
+        # Use the global webhook URL from settings.
+        webhook_url = settings.ALERT_WEBHOOK_URL
+        if not webhook_url:
             fail(
                 "missing_webhook_url",
-                "Provide webhook_url in the request or configure ALERT_WEBHOOK_URL.",
+                "No webhook URL configured.",
             )
-        parsed = urlparse(url)
+        parsed = urlparse(webhook_url)
         if parsed.scheme not in ("http", "https") or not parsed.netloc:
             fail("invalid_webhook_url", "webhook_url must be an absolute http(s) URL.")
 
         try:
             attempts = await send_webhook(
-                webhook_url=url,
+                webhook_url=webhook_url,
                 payload={
                     "test": True,
                     "channel": "webhook",
@@ -965,14 +1015,13 @@ async def send_test_notification(
                 "status": "sent",
                 "attempts": len(attempts),
                 "http_code": last.get("http_code"),
+                "webhook_url": _mask_target(webhook_url),
             }
         fail(
             "webhook_delivery_failed",
             f"Webhook delivery failed: {last.get('error') or 'no response'}",
             502,
         )
-
-    fail("invalid_channel", "channel must be 'email' or 'webhook'.")
 
 @router.patch("/alerts/{alert_id}", response_model=dict)
 async def update_alert_status(
@@ -995,6 +1044,42 @@ async def update_alert_status(
     await session.commit()
 
     return {"message": "Alert status updated", "alert": {"id": alert.id, "status": alert.status}}
+
+
+@router.post("/alerts/{alert_id}/retry-notifications", response_model=dict)
+async def retry_notifications(
+    alert_id: str,
+    session: AsyncSession = Depends(get_session),
+    current_user: TokenPayload = Depends(require_admin),
+):
+    """Manually retry failed or pending notification deliveries for an alert.
+
+    Retries only channels that are not already in a terminal ``sent`` state.
+    Requires admin authentication and tenant isolation.
+    """
+    result = await session.execute(select(Alert).where(Alert.id == alert_id))
+    alert = result.scalar_one_or_none()
+    if not alert:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    if not is_platform_admin(current_user) and tenant_key(alert.tenant) != tenant_key(
+        current_user.tenant
+    ):
+        raise HTTPException(status_code=404, detail="Alert not found")
+
+    from app.services.alerting.recovery_worker import (
+        _recover_alert_notifications,
+    )
+
+    now = datetime.now(timezone.utc)
+    retried = await _recover_alert_notifications(session, alert, now)
+    await session.commit()
+
+    return {
+        "message": "Notification retry completed",
+        "alert_id": alert_id,
+        "retried": retried,
+        "notifications": alert.notifications,
+    }
 
 
 
@@ -1208,6 +1293,7 @@ def _rule_payload(rule: AlertRule) -> Dict[str, Any]:
         "window_minutes": rule.window_minutes,
         "cooldown_minutes": rule.cooldown_minutes,
         "notify": rule.notify or {},
+        "created_by": rule.created_by,
         "createdAt": rule.created_at.isoformat() if rule.created_at else None,
         "updatedAt": rule.updated_at.isoformat() if rule.updated_at else None,
     }
@@ -1280,7 +1366,10 @@ async def list_alert_rules(
 
     query = query.order_by(desc(AlertRule.created_at), desc(AlertRule.id)).limit(limit + 1)
     if cursor:
-        cursor_rule = await session.get(AlertRule, cursor)
+        cursor_query = select(AlertRule).where(AlertRule.id == cursor)
+        if effective_tenant:
+            cursor_query = cursor_query.where(AlertRule.tenant == effective_tenant)
+        cursor_rule = (await session.execute(cursor_query)).scalar_one_or_none()
         if cursor_rule is None:
             return {"rules": [], "hasNextPage": False, "newCursor": None}
         query = query.where(
@@ -1687,6 +1776,7 @@ async def create_user(
     email = str(payload.get("email") or "").strip()
     raw_tenant = payload.get("tenant")
     raw_password = payload.get("password")
+    create_tenant_if_missing = payload.get("create_tenant", False)
 
     required = {
         "username": username,
@@ -1709,7 +1799,47 @@ async def create_user(
     if not is_platform_admin(current_user) and target_tenant != tenant_key(current_user.tenant):
         raise HTTPException(status_code=403, detail="Cannot create user for different tenant")
 
-    await _require_active_tenant(session, target_tenant)
+    # Check if tenant exists, create if requested and user is authorized
+    tenant_result = await session.execute(select(Tenant).where(Tenant.name == target_tenant))
+    tenant = tenant_result.scalar_one_or_none()
+    
+    if tenant is None:
+        if not create_tenant_if_missing:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Tenant '{target_tenant}' does not exist. Set 'create_tenant': true to create it."
+            )
+        
+        # Create the tenant - only platform admins can create tenants, or tenant-bound admins
+        # creating a tenant with their own tenant name
+        import hashlib
+        import secrets
+        
+        if not is_platform_admin(current_user):
+            # Tenant-bound admin: can only create tenant with their own tenant name
+            if target_tenant != tenant_key(current_user.tenant):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Tenant-bound admins can only create users with their own tenant name"
+                )
+        
+        # Create the tenant
+        api_key = secrets.token_urlsafe(32)
+        api_key_hash = hashlib.sha256(api_key.encode()).hexdigest()
+        tenant_id = hashlib.sha256(target_tenant.encode()).hexdigest()[:25]
+        
+        new_tenant = Tenant(
+            id=tenant_id,
+            name=target_tenant,
+            api_key_hash=api_key_hash,
+            is_active=True,
+        )
+        session.add(new_tenant)
+        await session.flush()
+        tenant = new_tenant
+        await session.commit()
+    else:
+        await session.commit()
 
     role_value = _validated_role(payload.get("role") or "VIEWER")
     status_value = _validated_status(payload.get("status") or "ACTIVE")
@@ -1936,6 +2066,11 @@ class TenantResponse(BaseModel):
 
 class TenantUpdateRequest(BaseModel):
     is_active: Optional[bool] = None
+    # Alert delivery is tenant-specific: recipients are stored on the tenant and
+    # used for every alert raised in that tenant. Empty list clears them.
+    alert_emails: Optional[List[str]] = None
+    # Optional per-tenant webhook (overrides the global ALERT_WEBHOOK_URL).
+    alert_webhook_url: Optional[str] = None
 
 
 @router.post("/tenants", response_model=TenantCreateResponse, status_code=status.HTTP_201_CREATED)
@@ -2028,8 +2163,47 @@ async def update_tenant(
 
     if request.is_active is not None:
         tenant.is_active = request.is_active
-        await session.commit()
-        await session.refresh(tenant)
+
+    if request.alert_emails is not None:
+        recipients: list[str] = []
+        seen: set[str] = set()
+        for raw in request.alert_emails:
+            email = (raw or "").strip()
+            if not email:
+                continue
+            if not is_valid_email(email):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Invalid alert email recipient: {email}",
+                )
+            key = email.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            recipients.append(email)
+        if len(recipients) > 20:
+            raise HTTPException(
+                status_code=422,
+                detail="At most 20 alert email recipients are allowed per tenant",
+            )
+        tenant.alert_emails = recipients or None
+
+    if request.alert_webhook_url is not None:
+        webhook_url = request.alert_webhook_url.strip()
+        if not webhook_url:
+            tenant.alert_webhook_url = None
+        else:
+            try:
+                validate_webhook_url(webhook_url)
+            except WebhookUrlError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"Invalid alert webhook URL: {exc}",
+                )
+            tenant.alert_webhook_url = webhook_url
+
+    await session.commit()
+    await session.refresh(tenant)
 
     return TenantResponse(
         id=tenant.id,

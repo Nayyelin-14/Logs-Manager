@@ -12,6 +12,10 @@ from app.models.events import Event
 from app.models.alert import Alert
 
 
+def dashboard_range_days(range_name: str) -> int:
+    return {"1d": 1, "3d": 3, "7d": 7, "30d": 30}.get(range_name, 7)
+
+
 TOP_FIELD_WHITELIST: dict[str, Any] = {
     "src_ip": Event.src_ip,
     "user": Event.user_name,

@@ -38,19 +38,17 @@ services:
         value: "false"
       - key: OTP_EMAIL_ENABLED
         value: "false"
-      - key: ALERT_EMAIL_ENABLED
-        value: "true"
       - key: EMAIL_PROVIDER
         value: resend
       - key: EMAIL_ENABLED
         value: "true"
+      - key: PUBLIC_APP_URL
+        value: https://logs-manager.vercel.app
       - key: ALERT_EMAIL_FROM
         sync: false
-      - key: ALERT_EMAIL_TO
+      - key: ALERT_WEBHOOK_URL
         sync: false
       - key: RESEND_API_KEY
-        sync: false
-      - key: ALERT_WEBHOOK_URL
         sync: false
       - key: RETENTION_DAYS
         value: "7"

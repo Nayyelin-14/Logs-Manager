@@ -159,12 +159,21 @@ const AppSidebar = ({ open, onClose }: AppSidebarProps) => {
               <span className="rounded-full bg-surface-container-high px-2 py-0.5 text-[11px] text-ink-muted">v4.8</span>
             </div>
 
-            <div className="flex items-center justify-between rounded-xl bg-surface-container px-3 py-2 text-left">
+            <div 
+  className={cn(
+            "flex items-center justify-between rounded-xl bg-surface-container px-3 py-2 text-left",
+            isAdmin ? "cursor-pointer" : "cursor-default"
+          )}
+          tabIndex={isAdmin ? 0 : undefined}
+          onClick={isAdmin ? undefined : undefined}
+          onKeyDown={isAdmin ? undefined : undefined}
+          aria-disabled={!isAdmin}
+        >
               <div className="flex min-w-0 flex-col overflow-hidden">
                 <span className="truncate text-[11px] font-medium text-ink-muted">Prod US-East</span>
                 <span className="truncate text-xs text-ink">{tenant}</span>
               </div>
-              <ChevronsUpDown className="ml-2 size-4 shrink-0 text-ink-muted" />
+              {isAdmin && <ChevronsUpDown className="ml-2 size-4 shrink-0 text-ink-muted" />}
             </div>
           </div>
 
@@ -181,7 +190,7 @@ const AppSidebar = ({ open, onClose }: AppSidebarProps) => {
               </span>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-xs font-semibold text-ink">{displayName}</p>
-                <p className="truncate text-[10px] text-ink-muted">{role === "ADMIN" ? "Administrator" : "Member"}</p>
+                <p className="truncate text-[10px] text-ink-muted">{role === "ADMIN" ? "Administrator" : "Viewer"}</p>
               </div>
               <span className="size-2 shrink-0 rounded-full bg-tertiary" title="Connected" />
             </div>
