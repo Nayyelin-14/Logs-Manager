@@ -189,17 +189,14 @@ const DashBoard = () => {
                   </div>
                 </div>
 
-                {/* Title */}
                 <h3 className="mt-3 text-base font-semibold text-ink transition-colors group-hover:text-brand">
                   {destination.title}
                 </h3>
 
-                {/* Description */}
                 <p className="mt-1.5 max-w-xs text-xs leading-5 text-ink-muted">
                   {destination.description}
                 </p>
 
-                {/* Action */}
                 <div className="mt-3 flex items-center justify-between border-t border-border/60 pt-2.5">
                   <span className="text-[10px] text-ink-muted">Open</span>
                   <span className="inline-flex items-center gap-1.5 rounded-xl bg-surface-muted px-3 py-1.5 text-[11px] font-medium text-ink transition-colors group-hover:bg-brand group-hover:text-white">

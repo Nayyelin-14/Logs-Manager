@@ -213,16 +213,13 @@ def main() -> None:
     print("=== Gmail OAuth Authorization & Feasibility Test ===")
     print()
 
-    # Step 1: Authorize
     creds = authorize()
     print(f"Scopes: {creds.scopes}")
     print()
 
-    # Step 2: Verify token refreshability only (gmail.send does NOT authorize getProfile)
     verify_token(creds)
     print()
 
-    # Step 3: Send test emails
     print("Sending test emails to authorized recipients...")
     subject = "Logs Manager — Gmail API Feasibility Test"
     body = (

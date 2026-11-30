@@ -458,7 +458,6 @@ export function AlertRuleForm({
         onSubmit={form.handleSubmit(onSubmit)}
         className="flex min-h-full flex-col gap-6"
       >
-        {/* Section A: Basic Information */}
         <section className="space-y-4">
           <div className="flex items-start justify-between gap-3 border-b border-border/70 pb-3">
             <div>
@@ -572,7 +571,6 @@ export function AlertRuleForm({
           />
         </section>
 
-        {/* Section B: Detection Logic */}
         <section className="space-y-4">
           <div className="flex items-start gap-3 border-b border-border/70 pb-3">
             <div>
@@ -596,15 +594,12 @@ export function AlertRuleForm({
             return (
               <React.Fragment key={index}>
                 <div className="space-y-4 rounded-xl border border-[#22262d] bg-surface-container-low p-4">
-                  {/* Condition Header */}
                   <div className="flex items-center gap-2">
                     <span className="font-mono text-xs font-semibold tracking-wider text-ink-muted uppercase">
                       CONDITION {String(index + 1).padStart(2, "0")}
                     </span>
                   </div>
 
-                  {/* Step 1: Choose what triggers the alert */}
-                  {/* Step 1: Choose trigger condition */}
                   <div className="space-y-3">
                     <FormField
                       control={form.control}
@@ -700,7 +695,6 @@ export function AlertRuleForm({
                     />
                   </div>
 
-                  {/* Step 2: Configure selected condition */}
                   {conditionType === "event_type" && (
                     <div className="mt-5 border-t border-border pt-5">
                       <FormField
@@ -862,7 +856,6 @@ export function AlertRuleForm({
           })}
         </section>
 
-        {/* Section C: Alert Configuration */}
         <section className="space-y-3">
           <div className="flex items-start gap-3 border-b border-border/70 pb-3">
             <div>
@@ -905,7 +898,6 @@ export function AlertRuleForm({
           />
         </section>
 
-        {/* Section D: Rule Behavior */}
         <section className="space-y-4">
           <div className="flex items-start gap-3 border-b border-border/70 pb-3">
             <div>
@@ -1062,7 +1054,6 @@ export function AlertRuleForm({
           </div>
         </section>
 
-        {/* Section E: Notifications */}
         <section className="space-y-4">
           <div className="flex items-start gap-3 border-b border-border/70 pb-3">
             <div>
@@ -1125,7 +1116,6 @@ export function AlertRuleForm({
           />
         </section>
 
-        {/* Section F: Advanced Filter */}
         <section className="space-y-4">
           <div className="flex items-start gap-3 border-b border-border/70 pb-3">
             <div>
@@ -1173,7 +1163,6 @@ export function AlertRuleForm({
           </div>
         </section>
 
-        {/* Section G: Detection Preview */}
         <section className="space-y-3">
           <div className="flex items-start gap-3 border-b border-border/70 pb-3">
             <div>

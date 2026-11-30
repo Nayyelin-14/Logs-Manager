@@ -8,7 +8,7 @@ COMPOSE_VM := docker compose -p lms_vm -f docker-compose.vm.yml
 TEST_DB_PORT ?= 55432
 TEST_REDIS_PORT ?= 56379
 
-.PHONY: help up down restart logs ps seed seeds demo worker test lint validate maintenance verify env samples frontend-install frontend-check check-env check-files check compose-check test-deps backend-test
+.PHONY: help up down restart logs ps seed seeds demo worker test lint validate maintenance env samples frontend-install frontend-check check-env check-files check compose-check test-deps backend-test
 
 # Pick the env file and API port based on whether the Compose stack is up.
 # Falls back to local development (`backend/.env`, port 8000) when Docker is
@@ -35,7 +35,6 @@ help:
 	@echo "  make demo            Run the brute-force simulator against the running stack"
 	@echo "  make worker          Run the alert/retention/notification worker (local or Compose)"
 	@echo "  make test            Run backend pytest tests"
-	@echo "  make verify          Run acceptance checklist against running stack"
 	@echo "  make maintenance     Run retention maintenance once"
 	@echo "  make backend-shell   Shell into backend container"
 	@echo "  make frontend-install  Install frontend dependencies (npm ci)"
@@ -166,10 +165,6 @@ lint:
 	@test -f docker-compose.yml && echo "Compose (local): OK" || (echo "Compose (local): MISSING"; exit 1)
 	@test -f docker-compose.vm.yml && echo "Compose (VM): OK" || (echo "Compose (VM): MISSING"; exit 1)
 	@test -f Caddyfile && echo "Caddyfile: OK" || (echo "Caddyfile: MISSING"; exit 1)
-
-verify: env
-	@set -a; . $(REPO_ROOT)/.env; set +a; \
-	bash $(REPO_ROOT)/scripts/acceptance_check.sh
 
 samples:
 	@ls -la $(REPO_ROOT)/samples/

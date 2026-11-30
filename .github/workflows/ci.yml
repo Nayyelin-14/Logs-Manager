@@ -188,7 +188,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       docker: ${{ steps.detect.outputs.docker }}
-      release: ${{ steps.detect.outputs.release }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -215,13 +214,8 @@ jobs:
               DOCKER=true
             fi
           fi
-          RELEASE=false
-          if git log -1 --format=%s "$SHA" | grep -Eq '^chore(\(.+\))?: release '; then
-            RELEASE=true
-          fi
           echo "docker=$DOCKER" >> "$GITHUB_OUTPUT"
-          echo "release=$RELEASE" >> "$GITHUB_OUTPUT"
-          echo "docker=$DOCKER release=$RELEASE"
+          echo "docker=$DOCKER"
 
   build-smoke-push:
     needs: [repo-checks, backend-test, frontend-check, pr-title-check, changes]
@@ -232,7 +226,7 @@ jobs:
       needs.frontend-check.result == 'success' &&
       needs.changes.result == 'success' &&
       (needs.pr-title-check.result == 'success' || needs.pr-title-check.result == 'skipped') &&
-      (needs.changes.outputs.docker == 'true' || needs.changes.outputs.release == 'true')
+      needs.changes.outputs.docker == 'true'
     runs-on: ubuntu-latest
     permissions:
       packages: write
@@ -260,14 +254,7 @@ jobs:
           CT=$(git show -s --format=%ct "${FULL_SHA}")
           TAG_TS=$(date -u -d "@${CT}" +%Y%m%d-%H%M%S)
           CREATED=$(date -u -d "@${CT}" +%Y-%m-%dT%H:%M:%SZ)
-          MANIFEST=$(jq -r '.["."] // empty' .release-please-manifest.json 2>/dev/null || true)
-          if [ -z "${MANIFEST}" ]; then
-            APP_VERSION="0.0.0-dev+${SHORT_SHA}"
-          elif git log -1 --format=%s | grep -Eq '^chore(\(.+\))?: release '; then
-            APP_VERSION="${MANIFEST}"
-          else
-            APP_VERSION="${MANIFEST}-dev+${SHORT_SHA}"
-          fi
+          APP_VERSION="0.0.0-dev+${SHORT_SHA}"
           {
             echo "full_sha=${FULL_SHA}"
             echo "short_sha=${SHORT_SHA}"

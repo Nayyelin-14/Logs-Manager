@@ -47,6 +47,9 @@ _review
 .env.*.render.example
 .env.*.vercel.example
 
+# Playwright test outputs (generated, not for submission)
+frontend/test-results/
+
 backend/config/gmail_credentials.json
 backend/config/gmail_token.json
 .env*
