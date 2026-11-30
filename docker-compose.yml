@@ -1,6 +1,6 @@
 services:
   caddy:
-    image: logs-manager-frontend:local
+    image: logsmanager/frontend:local
     build:
       context: .
       dockerfile: frontend/Dockerfile
@@ -29,6 +29,7 @@ services:
       - lms
 
   backend:
+    image: logsmanager/backend:latest
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -108,6 +109,7 @@ services:
       - lms
 
   ingest:
+    image: logsmanager/ingest:latest
     build:
       context: .
       dockerfile: ingest/Dockerfile
@@ -161,6 +163,7 @@ services:
       - lms
 
   worker:
+    image: logsmanager/worker:latest
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -235,6 +238,7 @@ services:
       - lms
 
   webhook-receiver:
+    image: logsmanager/webhook-receiver:latest
     build:
       context: .
       dockerfile: ingest/Dockerfile
