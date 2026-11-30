@@ -276,16 +276,17 @@ def build_alert_email_html(
     link: str,
     source: Optional[str] = None,
 ) -> str:
-    """Build a premium professional HTML email for a security alert.
+    """Build a modern professional HTML email for a security alert.
 
     Template structure:
-    A. Branded navy header with Mini SIEM branding
-    B. Incident overview (severity badge, headline, explanation, alert ref)
-    C. Key metrics (event count, detection window, severity)
-    D. Incident details (affected resource, tenant, rule, first/last seen, status)
-    E. Recommended response (context-specific investigation actions)
-    F. Primary CTA (Investigate Alert button)
-    G. Minimal professional footer
+    A. Dark navy branded header with Logs Manager + Mini SIEM branding
+    B. Alert ref bar (security notification label + short ref)
+    C. Severity pill + headline + summary
+    D. Key metrics row (matched events, detection window, severity)
+    E. Alert details table (conditional rows for optional fields)
+    F. Recommended response card
+    G. Investigate Security Alert button
+    H. Dark navy footer with automatic-generation notice
     """
     ctx = build_notification_context(
         alert_id=alert_id,
@@ -315,118 +316,179 @@ def build_alert_email_html(
     link_esc = _escape(link or "#")
     count_int = ctx["count"]
 
+    # Build detail rows dynamically; skip optional fields with no data.
+    detail_rows: list[str] = []
+
+    # Grouping field + value (always present from context).
+    detail_rows.append(
+        f"<tr>"
+        f"<td style=\"padding: 5px 0; font-size: 12px; color: #64748b; width: 30%;\">{group_by_esc}</td>"
+        f"<td style=\"padding: 5px 0; font-size: 13px; color: #0f172a; font-weight: 600;\">{group_value_esc}</td>"
+        f"</tr>"
+    )
+
+    # Tenant (always present).
+    detail_rows.append(
+        f"<tr>"
+        f"<td style=\"padding: 5px 0; font-size: 12px; color: #64748b;\">Tenant</td>"
+        f"<td style=\"padding: 5px 0; font-size: 13px; color: #0f172a;\">{tenant_esc}</td>"
+        f"</tr>"
+    )
+
+    # Detection rule (always present).
+    detail_rows.append(
+        f"<tr>"
+        f"<td style=\"padding: 5px 0; font-size: 12px; color: #64748b;\">Detection Rule</td>"
+        f"<td style=\"padding: 5px 0; font-size: 13px; color: #0f172a; font-weight: 600;\">{rule_esc}</td>"
+        f"</tr>"
+    )
+
+    # Alert reference (always present).
+    detail_rows.append(
+        f"<tr>"
+        f"<td style=\"padding: 5px 0; font-size: 12px; color: #64748b;\">Alert Reference</td>"
+        f"<td style=\"padding: 5px 0; font-size: 13px; color: #0f172a; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;\">{alert_id_short}</td>"
+        f"</tr>"
+    )
+
+    # Source IP / log source (optional — only when available).
+    if ctx["source"]:
+        source_esc = _escape(ctx["source"])
+        detail_rows.append(
+            f"<tr>"
+            f"<td style=\"padding: 5px 0; font-size: 12px; color: #64748b;\">Log Source</td>"
+            f"<td style=\"padding: 5px 0; font-size: 13px; color: #0f172a;\">{source_esc}</td>"
+            f"</tr>"
+        )
+
+    # First seen (always present, may be "unknown").
+    detail_rows.append(
+        f"<tr>"
+        f"<td style=\"padding: 5px 0; font-size: 12px; color: #64748b;\">First Seen</td>"
+        f"<td style=\"padding: 5px 0; font-size: 13px; color: #0f172a;\">{ctx['first_seen']}</td>"
+        f"</tr>"
+    )
+
+    # Last seen (always present, may be "unknown").
+    detail_rows.append(
+        f"<tr>"
+        f"<td style=\"padding: 5px 0; font-size: 12px; color: #64748b;\">Last Seen</td>"
+        f"<td style=\"padding: 5px 0; font-size: 13px; color: #0f172a;\">{ctx['last_seen']}</td>"
+        f"</tr>"
+    )
+
+    detail_rows_html = "\n".join(detail_rows)
+
     html_body = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Mini SIEM — Security Alert</title>
+  <title>Logs Manager — Security Alert</title>
 </head>
-<body style="margin: 0; padding: 0; background-color: #f3f4f6; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #f3f4f6; padding: 24px 0;">
+<body style="margin: 0; padding: 0; background-color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; line-height: 1.5;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #f8fafc; padding: 16px 0;">
     <tr>
-      <td align="center" style="padding: 0 16px;">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width: 640px; background-color: #ffffff; border: 1px solid #e5e7eb; border-radius: 8px; overflow: hidden;">
+      <td align="center" style="padding: 0 12px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width: 640px; background-color: #ffffff; border-radius: 10px; overflow: hidden; border: 1px solid #e2e8f0;">
 
-          <!-- A. Branded Header -->
+          <!-- A. Premium Dark Header + Ref Bar (combined) -->
           <tr>
-            <td style="background-color: #1e293b; padding: 24px 28px;">
+            <td style="background-color: #0f172a; padding: 18px 22px;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                 <tr>
-                  <td style="font-size: 22px; font-weight: 800; color: #ffffff; letter-spacing: -0.5px;">Mini SIEM</td>
-                  <td align="right">
-                    <span style="display: inline-block; padding: 4px 10px; border-radius: 4px; background-color: {sev_color}; color: #ffffff; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">{sev}</span>
+                  <td style="padding: 0;">
+                    <div style="font-size: 18px; font-weight: 800; color: #ffffff; letter-spacing: -0.5px;">Logs Manager</div>
+                    <div style="font-size: 11px; color: #94a3b8; font-weight: 500; margin-top: 2px;">Mini SIEM · Security Operations Center</div>
+                  </td>
+                  <td align="right" style="padding: 0;">
+                    <span style="display: inline-block; padding: 5px 12px; border-radius: 6px; background-color: {sev_color}; color: #ffffff; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px;">{sev}</span>
+                    <div style="font-size: 10px; color: #94a3b8; margin-top: 4px;">Ref: {alert_id_short}</div>
                   </td>
                 </tr>
               </table>
             </td>
           </tr>
 
-          <!-- B. Incident Overview -->
+          <!-- B. Severity + Title + Summary -->
           <tr>
-            <td style="padding: 28px 28px 12px 28px;">
-              <h1 style="font-size: 20px; font-weight: 700; color: #0f172a; margin: 0 0 8px 0; line-height: 1.3;">{ctx['title']}</h1>
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top: 6px;">
-                <tr>
-                  <td style="display: inline-block; padding: 4px 10px; border-radius: 4px; background-color: {sev_bg}; border: 1px solid {sev_border}; color: {sev_color}; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">{ctx['severity_label']}</td>
-                  <td style="padding-left: 10px; font-size: 13px; color: #64748b;">Ref: {alert_id_short}</td>
-                </tr>
-              </table>
-              <p style="font-size: 15px; color: #334155; line-height: 1.6; margin: 14px 0 0 0;">{desc_esc}</p>
+            <td style="padding: 18px 22px 0 22px;">
+              <span style="display: inline-block; padding: 4px 10px; border-radius: 5px; background-color: {sev_bg}; border: 1px solid {sev_border}; color: {sev_color}; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px;">{sev}</span>
+              <h1 style="font-size: 18px; font-weight: 800; color: #0f172a; margin: 7px 0 5px 0; line-height: 1.3;">{ctx['title']}</h1>
+              <p style="font-size: 13.5px; color: #475569; line-height: 1.5; margin: 0;">{desc_esc}</p>
             </td>
           </tr>
 
           <!-- C. Key Metrics -->
           <tr>
-            <td style="padding: 0 28px 20px 28px;">
+            <td style="padding: 12px 22px; background-color: #f1f5f9;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                 <tr>
-                  <td style="padding: 16px 12px; text-align: center; background-color: #f8fafc; border-bottom: 1px solid #e2e8f0;">
-                    <div style="font-size: 11px; color: #94a3b8; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px;">Matched Events</div>
-                    <div style="font-size: 24px; font-weight: 800; color: #0f172a; margin-top: 4px;">{count_int} {ctx['count_label']}</div>
+                  <td width="33%" style="padding: 0 5px;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #ffffff; border-radius: 6px; border: 1px solid #e2e8f0; padding: 10px 8px;">
+                      <tr>
+                        <td align="center">
+                          <div style="font-size: 9px; color: #94a3b8; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Matched Events</div>
+                          <div style="font-size: 20px; font-weight: 800; color: #0f172a; margin-top: 3px;">{count_int} {ctx['count_label']}</div>
+                        </td>
+                      </tr>
+                    </table>
                   </td>
-                  <td style="padding: 16px 12px; text-align: center; background-color: #f8fafc; border-bottom: 1px solid #e2e8f0;">
-                    <div style="font-size: 11px; color: #94a3b8; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px;">Detection Window</div>
-                    <div style="font-size: 24px; font-weight: 800; color: #0f172a; margin-top: 4px;">{ctx['window_minutes']} minutes</div>
+                  <td width="33%" style="padding: 0 5px;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #ffffff; border-radius: 6px; border: 1px solid #e2e8f0; padding: 10px 8px;">
+                      <tr>
+                        <td align="center">
+                          <div style="font-size: 9px; color: #94a3b8; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Detection Window</div>
+                          <div style="font-size: 20px; font-weight: 800; color: #0f172a; margin-top: 3px;">{ctx['window_minutes']} min</div>
+                        </td>
+                      </tr>
+                    </table>
                   </td>
-                  <td style="padding: 16px 12px; text-align: center; background-color: #f8fafc; border-bottom: 1px solid {sev_border};">
-                    <div style="font-size: 11px; color: {sev_color}; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Severity</div>
-                    <div style="font-size: 20px; font-weight: 800; color: {sev_color}; margin-top: 4px;">{ctx['severity_label']}</div>
+                  <td width="33%" style="padding: 0 5px;">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #ffffff; border-radius: 6px; border: 1px solid #e2e8f0; padding: 10px 8px;">
+                      <tr>
+                        <td align="center">
+                          <div style="font-size: 9px; color: #94a3b8; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;">Severity</div>
+                          <div style="font-size: 18px; font-weight: 800; color: {sev_color}; margin-top: 3px;">{ctx['severity_label']}</div>
+                        </td>
+                      </tr>
+                    </table>
                   </td>
                 </tr>
               </table>
             </td>
           </tr>
 
-          <!-- D. Incident Details -->
+          <!-- D. Alert Details (compact 2-column rows) -->
           <tr>
-            <td style="padding: 0 28px 20px 28px;">
+            <td style="padding: 0 22px 12px 22px;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
-                <tr>
-                  <td style="padding: 6px 0; font-size: 13px; color: #64748b; width: 30%;">{group_by_esc}</td>
-                  <td style="padding: 6px 0; font-size: 14px; color: #0f172a; font-weight: 600;">{group_value_esc}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 6px 0; font-size: 13px; color: #64748b;">Tenant</td>
-                  <td style="padding: 6px 0; font-size: 14px; color: #0f172a;">{tenant_esc}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 6px 0; font-size: 13px; color: #64748b;">Detection Rule</td>
-                  <td style="padding: 6px 0; font-size: 14px; color: #0f172a;">{rule_esc}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 6px 0; font-size: 13px; color: #64748b;">First Seen</td>
-                  <td style="padding: 6px 0; font-size: 14px; color: #0f172a;">{ctx['first_seen']}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 6px 0; font-size: 13px; color: #64748b;">Last Seen</td>
-                  <td style="padding: 6px 0; font-size: 14px; color: #0f172a;">{ctx['last_seen']}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 6px 0; font-size: 13px; color: #64748b;">Alert ID</td>
-                  <td style="padding: 6px 0; font-size: 14px; color: #0f172a; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;">{alert_id_short}</td>
-                </tr>
+                {detail_rows_html}
               </table>
             </td>
           </tr>
 
           <!-- E. Recommended Response -->
           <tr>
-            <td style="padding: 0 28px 20px 28px;">
-              <h2 style="font-size: 15px; font-weight: 700; color: #0f172a; margin: 0 0 10px 0;">Recommended Response</h2>
-              <ul style="font-size: 14px; color: #334155; line-height: 1.7; margin: 0; padding-left: 20px;">
-                <li style="margin-bottom: 6px;">{ctx['investigation']}</li>
-              </ul>
+            <td style="padding: 0 22px 12px 22px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #f1f5f9; border-radius: 6px; border: 1px solid #e2e8f0;">
+                <tr>
+                  <td style="padding: 12px 16px;">
+                    <div style="font-size: 10px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 4px;">Recommended Response</div>
+                    <p style="font-size: 13px; color: #1e293b; line-height: 1.5; margin: 0;">Review the failed login attempts, identify the source IP, and determine whether the activity is authorized before taking remediation actions.</p>
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
 
-          <!-- F. Primary CTA -->
+          <!-- F. Investigation Button -->
           <tr>
-            <td style="padding: 0 28px 28px 28px;">
+            <td style="padding: 0 22px 12px 22px;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                 <tr>
                   <td align="center">
-                    <a href="{link_esc}" style="display: inline-block; padding: 14px 28px; background-color: #1e293b; color: #ffffff; text-decoration: none; border-radius: 6px; font-size: 15px; font-weight: 700;">Investigate Alert</a>
+                    <a href="{link_esc}" style="display: inline-block; padding: 13px 28px; background-color: #0f172a; color: #ffffff; text-decoration: none; border-radius: 6px; font-size: 13px; font-weight: 800;">Investigate Security Alert</a>
                   </td>
                 </tr>
               </table>
@@ -435,12 +497,14 @@ def build_alert_email_html(
 
           <!-- G. Footer -->
           <tr>
-            <td style="padding: 20px 28px 24px 28px; border-top: 1px solid #e2e8f0;">
+            <td style="background-color: #0f172a; padding: 14px 22px;">
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                 <tr>
-                  <td style="font-size: 11px; color: #94a3b8; text-align: center;">
-                    Mini SIEM — Automated Security Notification<br>
-                    Alert ref: {alert_id_short} &nbsp;|&nbsp; Detected: {ctx['first_seen']}
+                  <td style="font-size: 11px; color: #94a3b8; line-height: 1.5;">
+                    <div style="font-size: 12px; font-weight: 700; color: #ffffff; margin-bottom: 2px;">Logs Manager — Mini SIEM</div>
+                    <div style="color: #cbd5e1;">Automated Security Notification</div>
+                    <div style="margin-top: 4px; color: #94a3b8;">This email was generated automatically by Logs Manager.</div>
+                    <div style="margin-top: 6px; font-size: 9px; color: #64748b;">Ref: {alert_id_short} &nbsp;|&nbsp; Detected: {ctx['first_seen']}</div>
                   </td>
                 </tr>
               </table>
@@ -487,31 +551,37 @@ def build_alert_email_text(
         source=source,
     )
     lines = [
-        "Mini SIEM — Security Alert",
-        "=" * 40,
+        "Logs Manager — Mini SIEM",
+        "Security Operations Center",
+        "=" * 50,
         "",
-        f"Rule:        {ctx['rule_name']}",
         f"Severity:    {ctx['severity_label']}",
-        f"Tenant:      {ctx['tenant']}",
         f"Alert ref:   {ctx['alert_ref']}",
+        f"Rule:        {ctx['rule_name']}",
+        f"Tenant:      {ctx['tenant']}",
         f"Group:       {ctx['group_label']} = {ctx['group_value']}",
         f"Events:      {ctx['count']} {ctx['count_label']}",
         f"Window:      {ctx['window_minutes']} minutes",
         f"First seen:  {ctx['first_seen']}",
         f"Last seen:   {ctx['last_seen']}",
+    ]
+    if ctx["source"]:
+        lines.append(f"Log source:  {ctx['source']}")
+    lines.extend([
         "",
         "Summary:",
         f"  {ctx['summary']}",
         "",
         "Recommended response:",
-        f"  - {ctx['investigation']}",
+        "  Review the failed login attempts, identify the source IP, and determine whether the activity is authorized before taking remediation actions.",
         "",
-    ]
-    if link:
-        lines.append(f"Investigate: {link}")
-    lines.extend([
+        "Investigate:",
+        f"  {link}",
         "",
-        "Mini SIEM — Automated Security Notification",
+        "-" * 50,
+        "Logs Manager — Mini SIEM",
+        "Automated Security Notification",
+        "This email was generated automatically by the Logs Manager security monitoring system.",
     ])
     return "\n".join(lines)
 

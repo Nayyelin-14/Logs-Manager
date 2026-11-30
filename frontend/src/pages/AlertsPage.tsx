@@ -31,6 +31,18 @@ export default function AlertsPage() {
   const lastUpdated = query.dataUpdatedAt ? new Date(query.dataUpdatedAt) : null;
   // Compute selected: if selectedId is set and exists in alerts, use it; otherwise show nothing (don't auto-select)
   const selected = alerts.find((alert) => alert.id === selectedId);
+
+  // Auto-select an alert when arrived via ?alertId=<id> from an email
+  // investigation link. Runs after alerts are loaded so the target exists.
+  useEffect(() => {
+    const alertIdFromUrl = params.get("alertId");
+    if (alertIdFromUrl && !selectedId) {
+      const target = alerts.find((alert) => alert.id === alertIdFromUrl);
+      if (target) {
+        setSelectedId(alertIdFromUrl);
+      }
+    }
+  }, [alerts, params, selectedId]);
   const openCount = alerts.filter((alert) => !isResolved(alert.status)).length;
   const criticalCount = alerts.filter((alert) => !isResolved(alert.status) && alert.severity.toLowerCase() === "critical").length;
   const highCount = alerts.filter((alert) => !isResolved(alert.status) && alert.severity.toLowerCase() === "high").length;

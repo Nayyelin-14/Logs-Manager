@@ -338,7 +338,7 @@ async def _recover_alert_notifications(
 
                 email_result = await send_email_notification(
                     recipient=email_recipient,
-                    subject=f"[{get_settings().DEPLOYMENT_MODE.upper()}] [{alert.severity.upper()}] {getattr(rule, 'name', 'Unknown Rule')}",
+                    subject=f"[{alert.severity.upper()}] Security Alert — {getattr(rule, 'name', 'Unknown Rule')} | Logs Manager",
                     html_body=html_body,
                     text_body=text_body,
                 )

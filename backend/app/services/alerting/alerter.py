@@ -67,9 +67,16 @@ def build_alert_link(alert_id: str) -> str:
     Discord rejects relative embed URLs (``{"embeds":["0"]}``) and email
     clients need a clickable absolute URL, so notifications must never carry a
     bare ``/alerts/<id>`` path.
+
+    The frontend AlertsPage supports ``?alertId=<id>`` to open a specific
+    alert's detail panel directly. The base URL comes from
+    ``PUBLIC_APP_URL`` which is environment-specific:
+    - Native localhost: ``http://localhost:5173``
+    - Docker Appliance: ``https://localhost:8443`` (via PUBLIC_APP_URL env)
+    - SaaS: ``https://logs-manager.vercel.app`` (via Render env vars)
     """
     base = (get_settings().PUBLIC_APP_URL or "").strip().rstrip("/")
-    path = f"/alerts/{alert_id}"
+    path = f"/alerts?alertId={alert_id}"
     return f"{base}{path}" if base else path
 
 
@@ -488,8 +495,7 @@ async def _deliver_notifications(
                 entry["final_status"] = STATUS_FAILED
                 continue
 
-            deployment = get_settings().DEPLOYMENT_MODE or "local"
-            subject = f"[{deployment.upper()}] [{severity.upper()}] {rule_name}"
+            subject = f"[{severity.upper()}] Security Alert — {rule_name} | Logs Manager"
             alert_description = alert_obj.description or rule_name
             rule_dict = {
                 "id": rule_id,
